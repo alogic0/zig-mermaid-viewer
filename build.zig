@@ -1,12 +1,17 @@
 const std = @import("std");
 
-const release_version = "0.6.0";
+const release_version = "0.6.1";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
     const mermaid = b.addModule("mermaid", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("mermaid_viewer", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
