@@ -20,6 +20,21 @@ if [ "$#" -ge 1 ]; then
             shift
             exec "${mermaid_zig_exe}" run tools/package_version.zig -- "$@"
             ;;
+        update-font-metrics)
+            shift
+            if [ "$#" -eq 0 ] && [ ! -f LiberationSans-Regular.ttf ]; then
+                mermaid_font=""
+                if command -v fc-match >/dev/null 2>&1; then
+                    mermaid_font="$(fc-match -f '%{file}' 'Liberation Sans:style=Regular' || true)"
+                fi
+                if [ "${mermaid_font##*/}" != "LiberationSans-Regular.ttf" ] || [ ! -f "${mermaid_font}" ]; then
+                    echo "Pass a TrueType font file to ./build.sh update-font-metrics." >&2
+                    exit 1
+                fi
+                set -- "${mermaid_font}"
+            fi
+            exec "${mermaid_zig_exe}" run tools/gen_diagram_font_metrics.zig -- "$@"
+            ;;
     esac
 fi
 
