@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.3.0";
+pub const version = "0.4.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -23,6 +23,9 @@ pub const SequenceLayout = sequence_layout.SequenceLayout;
 pub const flowchart_parser = @import("flowchart_parser.zig");
 pub const FlowchartDiagram = flowchart_parser.FlowchartDiagram;
 
+pub const sugiyama_layering = @import("sugiyama_layering.zig");
+pub const LayeredGraph = sugiyama_layering.LayeredGraph;
+
 test {
     _ = @import("font_metrics.zig");
     _ = @import("svg.zig");
@@ -30,6 +33,7 @@ test {
     _ = @import("sequence_parser.zig");
     _ = @import("sequence_layout.zig");
     _ = @import("flowchart_parser.zig");
+    _ = @import("sugiyama_layering.zig");
 }
 
 test "root sanity check" {

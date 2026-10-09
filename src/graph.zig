@@ -15,6 +15,7 @@ pub const Node = struct {
     x: f32 = 0,
     y: f32 = 0,
     is_dummy: bool = false,
+    orig_edge: ?EdgeId = null,
 };
 
 pub const Edge = struct {
@@ -25,6 +26,7 @@ pub const Edge = struct {
     weight: u16 = 1,
     min_len: u16 = 1,
     reversed: bool = false,
+    orig_edge: ?EdgeId = null,
 };
 
 pub const DirectedGraph = struct {
@@ -55,12 +57,13 @@ pub const DirectedGraph = struct {
         return id;
     }
 
-    pub fn addDummyNode(self: *DirectedGraph, allocator: std.mem.Allocator) !NodeId {
+    pub fn addDummyNode(self: *DirectedGraph, allocator: std.mem.Allocator, orig_edge: ?EdgeId) !NodeId {
         const id: NodeId = @intCast(self.nodes.items.len);
         try self.nodes.append(allocator, .{
             .id = id,
             .name = "",
             .is_dummy = true,
+            .orig_edge = orig_edge,
         });
         return id;
     }
