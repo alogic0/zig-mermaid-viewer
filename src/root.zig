@@ -14,10 +14,14 @@ pub const SvgWriter = svg.SvgWriter;
 pub const graph = @import("graph.zig");
 pub const DirectedGraph = graph.DirectedGraph;
 
+pub const sequence_parser = @import("sequence_parser.zig");
+pub const SequenceDiagram = sequence_parser.SequenceDiagram;
+
 test {
     _ = @import("font_metrics.zig");
     _ = @import("svg.zig");
     _ = @import("graph.zig");
+    _ = @import("sequence_parser.zig");
 }
 
 test "root sanity check" {
