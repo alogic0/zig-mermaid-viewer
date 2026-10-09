@@ -22,6 +22,10 @@ const files = [_]FileSpec{
         .path = "build.zig",
         .patterns = &.{.{ .prefix = "const release_version = \"", .suffix = "\";" }},
     },
+    .{
+        .path = "src/root.zig",
+        .patterns = &.{.{ .prefix = "pub const version = \"", .suffix = "\";" }},
+    },
 };
 const package_file_index = 0;
 
