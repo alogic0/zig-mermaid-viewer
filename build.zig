@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.6.2";
+const release_version = "0.7.0";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -13,6 +13,43 @@ pub fn build(b: *std.Build) void {
     });
     _ = b.addModule("mermaid_viewer", .{
         .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    // Sub-libraries planned in PLAN.md exported for independent consumption
+    _ = b.addModule("graph", .{
+        .root_source_file = b.path("src/graph.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("font_metrics", .{
+        .root_source_file = b.path("src/font_metrics.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("svg", .{
+        .root_source_file = b.path("src/svg.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("flowchart_parser", .{
+        .root_source_file = b.path("src/flowchart_parser.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("sequence_parser", .{
+        .root_source_file = b.path("src/sequence_parser.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("sequence_layout", .{
+        .root_source_file = b.path("src/sequence_layout.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("sugiyama_layout", .{
+        .root_source_file = b.path("src/sugiyama_layout.zig"),
         .target = target,
         .optimize = optimize,
     });

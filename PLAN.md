@@ -62,6 +62,9 @@ Building a native Mermaid engine requires decomposing the functionality typicall
 └─────────────────────────────┘
 ```
 
+> [!NOTE] Implementation Architecture
+> The planned component libraries above are implemented as modular internal sub-libraries inside `src/` and exported as named submodules in `build.zig` (`graph`, `font_metrics`, `svg`, `flowchart_parser`, `sequence_parser`, `sequence_layout`, `sugiyama_layout`). This keeps the package self-contained and easily embeddable while preserving clean architectural boundaries for future extraction into standalone Git repositories if required.
+
 ### 2.1. `zig-mermaid-parser` (Syntax & AST)
 - **Role:** Parses Mermaid diagram source into an abstract syntax tree (AST).
 - **Target Grammars:**

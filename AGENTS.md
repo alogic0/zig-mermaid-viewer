@@ -4,6 +4,22 @@
 
 Each project and modular component library folder must be initialized as its own independent Git repository (`git init`). Do not nest Git repositories or combine separate sibling libraries into a single monolithic repository.
 
+## Component Sub-Libraries in this Repository
+
+The modular libraries specified in `PLAN.md` are implemented as internal modules in `src/` and exported as named submodules in `build.zig`:
+- **zig-graph**: `src/graph.zig` (Directed graphs, adjacency lists, topological sort, greedy Feedback Arc Set cycle breaking) — exported as module `graph`.
+- **zig-font-metrics**: `src/font_metrics.zig` & `src/font_metrics_data.zig` (Headless text width measurement, line metrics, TrueType build-time generator in `tools/gen_diagram_font_metrics.zig`) — exported as module `font_metrics`.
+- **zig-svg**: `src/svg.zig` (Deterministic type-safe SVG element and attribute generator with semantic CSS classes) — exported as module `svg`.
+- **zig-mermaid-parser**:
+  - `src/flowchart_parser.zig`: Flowchart syntax parser, node shapes, directional links, link labels, subgraphs — exported as module `flowchart_parser`.
+  - `src/sequence_parser.zig`: Sequence diagram syntax parser, participants, messages, activations, notes — exported as module `sequence_parser`.
+- **zig-graph-layout**:
+  - `src/sequence_layout.zig`: 1D linear timeline solver for sequence diagrams — exported as module `sequence_layout`.
+  - `src/sugiyama_layering.zig`: Longest path rank assignment & dummy node insertion.
+  - `src/sugiyama_crossing.zig`: Barycenter crossing minimization sweeps.
+  - `src/sugiyama_layout.zig`: 4-pass Brandes-Köpf coordinate assignment & cubic Bézier routing — exported as module `sugiyama_layout`.
+- **Top-level Facade**: `src/root.zig` exports `renderDiagramToSvg` and aliases to all subcomponents — exported as modules `mermaid` and `mermaid_viewer`.
+
 ## Slice Commits
 
 Implement work in reviewable, verified slices. After each slice passes its focused checks and tests, create a commit for that slice before beginning the next one. Keep unrelated changes and multiple slices out of the same commit.
