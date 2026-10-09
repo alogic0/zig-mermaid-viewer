@@ -11,9 +11,13 @@ pub const Font = font_metrics.Font;
 pub const svg = @import("svg.zig");
 pub const SvgWriter = svg.SvgWriter;
 
+pub const graph = @import("graph.zig");
+pub const DirectedGraph = graph.DirectedGraph;
+
 test {
     _ = @import("font_metrics.zig");
     _ = @import("svg.zig");
+    _ = @import("graph.zig");
 }
 
 test "root sanity check" {
