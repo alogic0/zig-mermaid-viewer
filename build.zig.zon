@@ -1,8 +1,8 @@
 .{
     .name = .zig_mermaid,
-    .version = "0.6.1",
+    .version = "0.6.2",
     .fingerprint = 0xa10f6223a2a602b0,
-    .minimum_zig_version = "0.17.0-dev.1756+613c03321",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     .paths = .{
         ".gitignore",
