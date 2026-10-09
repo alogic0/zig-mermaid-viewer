@@ -17,11 +17,15 @@ pub const DirectedGraph = graph.DirectedGraph;
 pub const sequence_parser = @import("sequence_parser.zig");
 pub const SequenceDiagram = sequence_parser.SequenceDiagram;
 
+pub const sequence_layout = @import("sequence_layout.zig");
+pub const SequenceLayout = sequence_layout.SequenceLayout;
+
 test {
     _ = @import("font_metrics.zig");
     _ = @import("svg.zig");
     _ = @import("graph.zig");
     _ = @import("sequence_parser.zig");
+    _ = @import("sequence_layout.zig");
 }
 
 test "root sanity check" {

@@ -137,6 +137,23 @@ pub const SvgWriter = struct {
         }
     }
 
+    pub fn lineDotted(
+        self: *SvgWriter,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        dash: []const u8,
+        class: []const u8,
+        marker_end: ?[]const u8,
+    ) !void {
+        if (marker_end) |m| {
+            try self.writer.writer.print("    <line x1=\"{d:.1}\" y1=\"{d:.1}\" x2=\"{d:.1}\" y2=\"{d:.1}\" class=\"{s}\" stroke-dasharray=\"{s}\" marker-end=\"url(#{s})\" />\n", .{ x1, y1, x2, y2, class, dash, m });
+        } else {
+            try self.writer.writer.print("    <line x1=\"{d:.1}\" y1=\"{d:.1}\" x2=\"{d:.1}\" y2=\"{d:.1}\" class=\"{s}\" stroke-dasharray=\"{s}\" />\n", .{ x1, y1, x2, y2, class, dash });
+        }
+    }
+
     pub fn path(
         self: *SvgWriter,
         d: []const u8,
