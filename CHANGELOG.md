@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-11-03
+
+### Fixed
+- Preserve original arrow direction and link paint after cycle breaking and dummy insertion.
+- Attach bottom-to-top and right-to-left edges to their facing node ports.
+
 ## [0.8.1] - 2026-11-03
 
 ### Fixed

@@ -240,6 +240,10 @@ pub const FlowchartLayout = struct {
             try svg.entity(.{ .kind = .flow_edge, .index = e.id });
             const u = self.graph.nodes.items[e.source];
             const v = self.graph.nodes.items[e.target];
+            const original_index = e.orig_edge orelse e.id;
+            const reversed = self.graph.edges.items[original_index].reversed;
+            const forward = self.diagram.direction == .top_to_bottom or self.diagram.direction == .left_to_right;
+            const sign: f32 = if (forward) 1 else -1;
 
             var x1: f32 = undefined;
             var y1: f32 = undefined;
@@ -247,40 +251,39 @@ pub const FlowchartLayout = struct {
             var y2: f32 = undefined;
 
             if (is_horizontal) {
-                x1 = if (u.is_dummy) u.x else u.x + u.width / 2.0;
+                x1 = if (u.is_dummy) u.x else u.x + sign * u.width / 2.0;
                 y1 = u.y;
-                x2 = if (v.is_dummy) v.x else v.x - v.width / 2.0;
+                x2 = if (v.is_dummy) v.x else v.x - sign * v.width / 2.0;
                 y2 = v.y;
             } else {
                 x1 = u.x;
-                y1 = if (u.is_dummy) u.y else u.y + u.height / 2.0;
+                y1 = if (u.is_dummy) u.y else u.y + sign * u.height / 2.0;
                 x2 = v.x;
-                y2 = if (v.is_dummy) v.y else v.y - v.height / 2.0;
+                y2 = if (v.is_dummy) v.y else v.y - sign * v.height / 2.0;
             }
 
             // Arrow marker only on final segment entering a real node
             var arrow_marker: ?[]const u8 = null;
             var line_class: []const u8 = "zig-diagram-edge-line";
 
-            // Find matching diagram link properties
-            for (self.diagram.links.items) |lnk| {
-                const orig_match = if (e.orig_edge) |oe| lnk.from == self.graph.edges.items[oe].source else (lnk.from == e.source and lnk.to == e.target);
-                if (orig_match) {
-                    switch (lnk.stroke) {
-                        .dotted => line_class = "zig-diagram-edge-line zig-diagram-edge-dotted",
-                        .thick => line_class = "zig-diagram-edge-line zig-diagram-edge-thick",
-                        .solid => {},
-                    }
-                    if (!v.is_dummy) {
-                        arrow_marker = switch (lnk.head) {
-                            .arrow => "arrow",
-                            .circle => "circle",
-                            .cross => "cross",
-                            .none => null,
-                        };
-                    }
-                    break;
-                }
+            // Original link indices survive cycle breaking and dummy insertion.
+            const link = self.diagram.links.items[original_index];
+            line_class = switch (link.stroke) {
+                .dotted => "zig-diagram-edge-line zig-diagram-edge-dotted",
+                .thick => "zig-diagram-edge-line zig-diagram-edge-thick",
+                .solid => "zig-diagram-edge-line",
+            };
+            if (if (reversed) !u.is_dummy else !v.is_dummy) {
+                arrow_marker = switch (link.head) {
+                    .arrow => "arrow",
+                    .circle => "circle",
+                    .cross => "cross",
+                    .none => null,
+                };
+            }
+            if (reversed) {
+                std.mem.swap(f32, &x1, &x2);
+                std.mem.swap(f32, &y1, &y2);
             }
 
             // Smooth cubic Bézier spline

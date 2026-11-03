@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.8.1";
+pub const version = "0.8.2";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -242,4 +242,38 @@ test "sequence activation primitives precede notes and message labels" {
     }
     try std.testing.expect(activation != null and note != null);
     try std.testing.expect(activation.? < note.?);
+}
+
+test "flow links retain original arrow direction through cycle breaking and inverted ranks" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "TD", "BT", "LR", "RL" }) |direction| {
+        const source = try std.fmt.allocPrint(a, "graph {s}\n A[One] --> B[Two]\n B --> A", .{direction});
+        defer a.free(source);
+        var diagram = try flowchart_parser.parse(a, source);
+        defer diagram.deinit(a);
+        var layout = try FlowchartLayout.solve(a, &diagram, .{});
+        defer layout.deinit(a);
+        var sink = drawing.Builder.init(.{ .allocator = a });
+        defer sink.scene.deinit();
+        try layout.draw(.{ .allocator = a, .sink = &sink });
+        var links: usize = 0;
+        for (sink.scene.elements.items) |element| {
+            if (element.shape != .path) continue;
+            const index = element.key.entity.index;
+            const edge = layout.graph.edges.items[index];
+            const link = diagram.links.items[index];
+            const from = layout.graph.nodes.items[link.from];
+            const horizontal = diagram.direction == .left_to_right or diagram.direction == .right_to_left;
+            const forward = diagram.direction == .top_to_bottom or diagram.direction == .left_to_right;
+            const sign: f32 = (if (forward) @as(f32, 1) else -1) * (if (edge.reversed) @as(f32, -1) else 1);
+            const x = from.x + (if (horizontal) sign * from.width / 2 else 0);
+            const y = from.y + (if (horizontal) 0 else sign * from.height / 2);
+            var prefix: [128]u8 = undefined;
+            const expected = try std.fmt.bufPrint(&prefix, "M {d:.1} {d:.1} C", .{ x, y });
+            try std.testing.expect(std.mem.startsWith(u8, element.shape.path.d, expected));
+            try std.testing.expectEqualStrings("arrow", element.shape.path.marker_end.?);
+            links += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 2), links);
+    }
 }
