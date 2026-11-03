@@ -250,14 +250,14 @@ fn parseMessage(diag: *SequenceDiagram, allocator: std.mem.Allocator, line: []co
 
             const after_token = line[token_pos + desc.token.len ..];
             var activate_target = false;
-            var deactivate_target = false;
+            var deactivate_sender = false;
             var target_start: usize = 0;
 
             if (after_token.len > 0 and after_token[0] == '+') {
                 activate_target = true;
                 target_start = 1;
             } else if (after_token.len > 0 and after_token[0] == '-') {
-                deactivate_target = true;
+                deactivate_sender = true;
                 target_start = 1;
             }
 
@@ -282,8 +282,8 @@ fn parseMessage(diag: *SequenceDiagram, allocator: std.mem.Allocator, line: []co
 
             if (activate_target) {
                 try diag.events.append(allocator, .{ .activate = to_id });
-            } else if (deactivate_target) {
-                try diag.events.append(allocator, .{ .deactivate = to_id });
+            } else if (deactivate_sender) {
+                try diag.events.append(allocator, .{ .deactivate = from_id });
             }
 
             return true;
@@ -325,4 +325,6 @@ test "sequence diagram parser with participants, messages, notes and activations
     // 5: Message Web -> User ("Show Order Confirmation")
     // 6: Deactivate Web
     try std.testing.expectEqual(@as(usize, 7), diag.events.items.len);
+    try std.testing.expectEqual(@as(u32, 1), diag.events.items[1].activate);
+    try std.testing.expectEqual(@as(u32, 1), diag.events.items[6].deactivate);
 }

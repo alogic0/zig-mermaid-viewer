@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.8.2";
+const release_version = "0.8.3";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
