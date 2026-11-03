@@ -18,3 +18,31 @@ The modular libraries specified in [`PLAN.md`](PLAN.md) are fully implemented wi
 ## Architecture & Implementation Plan
 
 See [`PLAN.md`](PLAN.md) for the comprehensive architectural specification, layout algorithms, SVG security constraints, and design decisions.
+
+## Owned drawing scenes
+
+```zig
+var scene = try mermaid.buildScene(.{
+    .allocator = allocator,
+    .source = "graph LR\n A[Read] --> B[Process]",
+    .limits = .{ .max_nodes = 64, .drawing = .{ .max_elements = 512 } },
+});
+defer scene.deinit();
+const svg_bytes = try scene.renderSvg(allocator);
+defer allocator.free(svg_bytes);
+```
+
+Scenes copy labels, paths, points and semantic entity keys. They remain usable
+after the source buffer and layout are released. `elements.items` exposes typed
+rectangles, circles, polygons, lines, paths and labels; `commands.items` retains
+paint order and group boundaries for export. For another drawing backend, use
+`FlowchartLayout.draw(.{ .allocator = allocator, .sink = &sink })` or the same
+method on `SequenceLayout`. Sinks copy borrowed values before returning; the
+existing `SvgWriter` and public `drawing.Builder` provide reference implementations.
+
+Use a fixed/budgeted allocator to cap total parsing, layout and scene memory.
+`SceneLimits` also limits source bytes, nodes, links/events, captured elements and
+copied data. On error no scene is returned and candidate allocations are released.
+Named node/participant identities survive label edits and source reordering;
+unnamed edge/event identities are positional. GUI hosts own stable compact key
+mapping, marker namespaces, DOM admission, descriptions and interactive policy.

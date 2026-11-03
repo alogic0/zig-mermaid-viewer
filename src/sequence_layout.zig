@@ -149,12 +149,22 @@ pub const SequenceLayout = struct {
     pub fn renderSvg(self: *const SequenceLayout, allocator: std.mem.Allocator) ![]u8 {
         var svg = svg_mod.SvgWriter.init(allocator);
         errdefer svg.deinit();
+        try self.draw(.{ .allocator = allocator, .sink = &svg });
+        return svg.toOwnedSlice();
+    }
+
+    /// Emit the same geometry to an SVG writer or another typed drawing sink.
+    /// The sink must copy borrowed strings/points before each call returns.
+    pub fn draw(self: *const SequenceLayout, input: anytype) !void {
+        const allocator: std.mem.Allocator = input.allocator;
+        const svg = input.sink;
 
         try svg.startSvg(self.total_width, self.total_height);
         try svg.writeStandardDefs();
 
         // Title
         if (self.diagram.title) |title| {
+            try svg.entity(.{ .kind = .title });
             try svg.textSingleLine(
                 self.total_width / 2.0,
                 self.options.margin_y + 16.0,
@@ -167,6 +177,7 @@ pub const SequenceLayout = struct {
         // Lifelines
         try svg.startGroup("zig-diagram-lifelines");
         for (self.participants) |p| {
+            try svg.entity(.{ .kind = .lifeline, .name = self.diagram.participants.items[p.id].name });
             try svg.lineDotted(p.center_x, self.header_bottom_y, p.center_x, self.footer_top_y, "5,5", "zig-diagram-lifeline", null);
         }
         try svg.endGroup();
@@ -187,7 +198,8 @@ pub const SequenceLayout = struct {
 
         try svg.startGroup("zig-diagram-messages");
 
-        for (self.diagram.events.items) |ev| {
+        for (self.diagram.events.items, 0..) |ev, event_index| {
+            try svg.entity(.{ .kind = .event, .index = @as(u32, @intCast(event_index)) });
             switch (ev) {
                 .activate => |p_id| {
                     if (p_id < active_stacks.len) {
@@ -315,7 +327,8 @@ pub const SequenceLayout = struct {
 
         // Close any dangling activations that were not explicitly deactivated
         for (active_stacks, 0..) |st, p_id| {
-            for (st.items) |start_y| {
+            for (st.items, 0..) |start_y, depth| {
+                try svg.entity(.{ .kind = .activation, .name = self.diagram.participants.items[p_id].name, .index = @as(u32, @intCast(depth)) });
                 const p = self.participants[p_id];
                 const act_w = self.options.activation_width;
                 try svg.rect(
@@ -335,6 +348,7 @@ pub const SequenceLayout = struct {
         // Top & Bottom Participant Header Boxes
         try svg.startGroup("zig-diagram-participants");
         for (self.participants) |p| {
+            try svg.entity(.{ .kind = .participant, .name = self.diagram.participants.items[p.id].name });
             const h = p.box_height;
             const w = p.box_width;
 
@@ -351,7 +365,6 @@ pub const SequenceLayout = struct {
         try svg.endGroup();
 
         try svg.endSvg();
-        return svg.toOwnedSlice();
     }
 };
 

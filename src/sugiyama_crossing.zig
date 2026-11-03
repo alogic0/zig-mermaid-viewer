@@ -70,13 +70,15 @@ pub fn minimizeCrossings(
 
     // Track best ordering to prevent regressions
     var best_layers = try allocator.alloc([]graph_mod.NodeId, layered.num_layers);
+    var best_count: usize = 0;
     defer {
-        for (best_layers) |slice| allocator.free(slice);
+        for (best_layers[0..best_count]) |slice| allocator.free(slice);
         allocator.free(best_layers);
     }
 
     for (0..layered.num_layers) |l| {
         best_layers[l] = try allocator.dupe(graph_mod.NodeId, layered.layers[l].items);
+        best_count += 1;
     }
 
     var best_crossings = try countCrossings(allocator, layered);

@@ -273,3 +273,25 @@ Implemented in 5 decoupled, testable pipeline stages:
 ### 4.6. Library Boundary & Package Distribution
 - Distribute the diagram core as the independent Zig package `zig_mermaid`. Consumers can pin the package in their own `build.zig.zon`.
 - The layout and rendering code can run in command-line tools, browser applications, and other Zig programs.
+
+## Shared drawing output
+
+The layout solvers expose `draw(.{ .allocator, .sink })`. The SVG writer and
+`drawing.Builder` implement the same sink calls, keeping node shapes, edge
+routing, sequence activations and label placement in one implementation.
+`buildScene(.{ .allocator, .source, .limits })` captures a self-contained scene;
+its copied labels, paths, points and semantic keys survive source/layout release.
+The caller releases it with `Scene.deinit()`. `Scene.renderSvg(allocator)` replays
+commands in their original order and returns allocator-owned markup.
+
+Source-named flow nodes, subgraphs, lifelines and participants retain entity
+identity across source reordering. Flow edges, sequence events and dangling
+activation depths have positional identities. A primitive part number identifies
+multiple shapes/labels within an entity. Consumers map these keys to their own
+bounded DOM or graphics identities.
+
+Source bytes, node/event counts, captured elements and copied data are explicitly
+limited. A bounded allocator also caps parser/layout scratch, dummy-node growth
+and scene arena overhead. Candidates are owned independently: an error discards
+the candidate and leaves a previously accepted scene usable. Allocation-failure
+checks cover every allocation in flowchart/sequence capture and SVG replay.

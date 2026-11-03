@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-11-03
+
+### Added
+- Shared typed drawing visitors for flowchart and sequence layouts.
+- Owned, bounded scenes with copied geometry, labels and semantic identities.
+- Scene-to-SVG replay using the same drawing calculations as direct export.
+- A circle arrowhead definition for existing circle links.
+
+### Fixed
+- Release partially initialized layers and crossing snapshots on allocation failure.
+
 ## [0.1.0] - 2026-10-09
 
 ### Added

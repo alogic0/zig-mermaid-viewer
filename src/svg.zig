@@ -44,6 +44,9 @@ pub const SvgWriter = struct {
         self.writer.deinit();
     }
 
+    /// Drawing sinks may use semantic entities to retain primitive identities.
+    pub fn entity(_: *SvgWriter, _: anytype) !void {}
+
     pub fn startSvg(self: *SvgWriter, width: f32, height: f32) !void {
         try self.writer.writer.print(
             \\<svg xmlns="http://www.w3.org/2000/svg" class="zig-diagram-svg" viewBox="0 0 {d:.1} {d:.1}" width="{d:.1}" height="{d:.1}">
@@ -66,6 +69,9 @@ pub const SvgWriter = struct {
             \\    </marker>
             \\    <marker id="cross" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
             \\      <path d="M 1 1 L 9 9 M 9 1 L 1 9" class="zig-diagram-cross" />
+            \\    </marker>
+            \\    <marker id="circle" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            \\      <circle cx="5" cy="5" r="3" class="zig-diagram-arrow" />
             \\    </marker>
             \\  </defs>
             \\

@@ -103,6 +103,10 @@ pub fn assignRanksAndLayers(
     // Step 4: Group nodes into discrete layers
     const num_layers: usize = max_rank + 1;
     const layers = try allocator.alloc(std.ArrayList(graph_mod.NodeId), num_layers);
+    errdefer {
+        for (layers) |*layer| layer.deinit(allocator);
+        allocator.free(layers);
+    }
     for (0..num_layers) |l| {
         layers[l] = std.ArrayList(graph_mod.NodeId).empty;
     }

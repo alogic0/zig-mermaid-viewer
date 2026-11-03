@@ -182,6 +182,15 @@ pub const FlowchartLayout = struct {
     pub fn renderSvg(self: *const FlowchartLayout, allocator: std.mem.Allocator) ![]u8 {
         var svg = svg_mod.SvgWriter.init(allocator);
         errdefer svg.deinit();
+        try self.draw(.{ .allocator = allocator, .sink = &svg });
+        return svg.toOwnedSlice();
+    }
+
+    /// Emit the same geometry to an SVG writer or another typed drawing sink.
+    /// The sink must copy borrowed strings/points before each call returns.
+    pub fn draw(self: *const FlowchartLayout, input: anytype) !void {
+        const allocator: std.mem.Allocator = input.allocator;
+        const svg = input.sink;
 
         try svg.startSvg(self.total_width, self.total_height);
         try svg.writeStandardDefs();
@@ -192,6 +201,7 @@ pub const FlowchartLayout = struct {
         if (self.diagram.subgraphs.items.len > 0) {
             try svg.startGroup("zig-diagram-subgraphs");
             for (self.diagram.subgraphs.items) |sg| {
+                try svg.entity(.{ .kind = .flow_subgraph, .name = sg.name });
                 var min_x: f32 = std.math.floatMax(f32);
                 var min_y: f32 = std.math.floatMax(f32);
                 var max_x: f32 = -std.math.floatMax(f32);
@@ -227,6 +237,7 @@ pub const FlowchartLayout = struct {
         // 2. Render Edges with smooth Bézier splines
         try svg.startGroup("zig-diagram-edges");
         for (self.graph.edges.items) |e| {
+            try svg.entity(.{ .kind = .flow_edge, .index = e.id });
             const u = self.graph.nodes.items[e.source];
             const v = self.graph.nodes.items[e.target];
 
@@ -306,6 +317,7 @@ pub const FlowchartLayout = struct {
         try svg.startGroup("zig-diagram-nodes");
         for (self.diagram.nodes.items, 0..) |pn, idx| {
             if (idx >= self.graph.nodes.items.len) break;
+            try svg.entity(.{ .kind = .flow_node, .name = pn.id_name });
             const gn = self.graph.nodes.items[idx];
             if (gn.is_dummy) continue;
 
@@ -393,7 +405,6 @@ pub const FlowchartLayout = struct {
         try svg.endGroup();
 
         try svg.endSvg();
-        return svg.toOwnedSlice();
     }
 };
 
