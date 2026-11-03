@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.8.0";
+pub const version = "0.8.1";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -229,4 +229,17 @@ fn sceneAllocationProbe(allocator: std.mem.Allocator) !void {
 
 test "scene capture and replay release every allocation after failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, sceneAllocationProbe, .{});
+}
+
+test "sequence activation primitives precede notes and message labels" {
+    var scene = try buildScene(.{ .allocator = std.testing.allocator, .source = "sequenceDiagram\n A->>+B: Request\n Note over B: Keep this visible\n B-->>-A: Reply" });
+    defer scene.deinit();
+    var activation: ?usize = null;
+    var note: ?usize = null;
+    for (scene.elements.items, 0..) |element, index| {
+        if (std.mem.eql(u8, element.class, "zig-diagram-activation")) activation = index;
+        if (std.mem.eql(u8, element.class, "zig-diagram-note-box")) note = index;
+    }
+    try std.testing.expect(activation != null and note != null);
+    try std.testing.expect(activation.? < note.?);
 }

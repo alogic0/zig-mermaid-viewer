@@ -182,6 +182,35 @@ pub const SequenceLayout = struct {
         }
         try svg.endGroup();
 
+        // Paint activation bars behind messages and notes.
+        try self.drawEvents(.{ .allocator = allocator, .sink = svg, .activations_only = true });
+        try self.drawEvents(.{ .allocator = allocator, .sink = svg, .activations_only = false });
+
+        // Top & Bottom Participant Header Boxes
+        try svg.startGroup("zig-diagram-participants");
+        for (self.participants) |p| {
+            try svg.entity(.{ .kind = .participant, .name = self.diagram.participants.items[p.id].name });
+            const h = p.box_height;
+            const w = p.box_width;
+
+            // Top Box
+            const top_y = self.header_bottom_y - h;
+            try svg.rect(p.center_x - w / 2.0, top_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
+            try svg.textSingleLine(p.center_x, top_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
+
+            // Bottom Box
+            const bot_y = self.footer_top_y;
+            try svg.rect(p.center_x - w / 2.0, bot_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
+            try svg.textSingleLine(p.center_x, bot_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
+        }
+        try svg.endGroup();
+
+        try svg.endSvg();
+    }
+    fn drawEvents(self: *const SequenceLayout, input: anytype) !void {
+        const allocator: std.mem.Allocator = input.allocator;
+        const svg = input.sink;
+        const activations_only: bool = input.activations_only;
         // Activations & Messages & Notes
         var cur_y = self.header_bottom_y + 24.0;
         var msg_number: u32 = 1;
@@ -196,7 +225,7 @@ pub const SequenceLayout = struct {
             st.* = std.ArrayList(f32).empty;
         }
 
-        try svg.startGroup("zig-diagram-messages");
+        try svg.startGroup(if (activations_only) "zig-diagram-activations" else "zig-diagram-messages");
 
         for (self.diagram.events.items, 0..) |ev, event_index| {
             try svg.entity(.{ .kind = .event, .index = @as(u32, @intCast(event_index)) });
@@ -211,7 +240,7 @@ pub const SequenceLayout = struct {
                         const start_y = active_stacks[p_id].pop().?;
                         const p = self.participants[p_id];
                         const act_w = self.options.activation_width;
-                        try svg.rect(
+                        if (activations_only) try svg.rect(
                             p.center_x - act_w / 2.0,
                             start_y,
                             act_w,
@@ -254,10 +283,10 @@ pub const SequenceLayout = struct {
                             .{ start_x, cur_y, start_x + loop_w, cur_y, start_x + loop_w, cur_y + loop_h, start_x, cur_y + loop_h },
                         );
                         defer allocator.free(path_d);
-                        try svg.path(path_d, self_line_class, arrow_marker);
+                        if (!activations_only) try svg.path(path_d, self_line_class, arrow_marker);
 
                         if (m.text.len > 0) {
-                            try svg.textSingleLine(
+                            if (!activations_only) try svg.textSingleLine(
                                 start_x + loop_w + 6.0,
                                 cur_y + loop_h / 2.0 + 4.0,
                                 .start,
@@ -272,9 +301,9 @@ pub const SequenceLayout = struct {
                         const x2 = to_p.center_x;
 
                         if (is_dotted) {
-                            try svg.lineDotted(x1, cur_y, x2, cur_y, "4,4", line_class, arrow_marker);
+                            if (!activations_only) try svg.lineDotted(x1, cur_y, x2, cur_y, "4,4", line_class, arrow_marker);
                         } else {
-                            try svg.line(x1, cur_y, x2, cur_y, line_class, arrow_marker);
+                            if (!activations_only) try svg.line(x1, cur_y, x2, cur_y, line_class, arrow_marker);
                         }
 
                         // Message text and optional autonumber
@@ -287,10 +316,10 @@ pub const SequenceLayout = struct {
                                     .{ msg_number, m.text },
                                 );
                                 defer allocator.free(formatted_msg);
-                                try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", formatted_msg);
+                                if (!activations_only) try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", formatted_msg);
                                 msg_number += 1;
                             } else {
-                                try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", m.text);
+                                if (!activations_only) try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", m.text);
                             }
                         }
 
@@ -317,8 +346,8 @@ pub const SequenceLayout = struct {
                     }
 
                     const note_h: f32 = 32.0;
-                    try svg.rect(note_x, cur_y - 12.0, note_w, note_h, 3.0, 3.0, "zig-diagram-note-box");
-                    try svg.textSingleLine(note_x + note_w / 2.0, cur_y + 8.0, .middle, "zig-diagram-note-text", n.text);
+                    if (!activations_only) try svg.rect(note_x, cur_y - 12.0, note_w, note_h, 3.0, 3.0, "zig-diagram-note-box");
+                    if (!activations_only) try svg.textSingleLine(note_x + note_w / 2.0, cur_y + 8.0, .middle, "zig-diagram-note-text", n.text);
 
                     cur_y += self.options.row_height;
                 },
@@ -331,7 +360,7 @@ pub const SequenceLayout = struct {
                 try svg.entity(.{ .kind = .activation, .name = self.diagram.participants.items[p_id].name, .index = @as(u32, @intCast(depth)) });
                 const p = self.participants[p_id];
                 const act_w = self.options.activation_width;
-                try svg.rect(
+                if (activations_only) try svg.rect(
                     p.center_x - act_w / 2.0,
                     start_y,
                     act_w,
@@ -344,27 +373,6 @@ pub const SequenceLayout = struct {
         }
 
         try svg.endGroup();
-
-        // Top & Bottom Participant Header Boxes
-        try svg.startGroup("zig-diagram-participants");
-        for (self.participants) |p| {
-            try svg.entity(.{ .kind = .participant, .name = self.diagram.participants.items[p.id].name });
-            const h = p.box_height;
-            const w = p.box_width;
-
-            // Top Box
-            const top_y = self.header_bottom_y - h;
-            try svg.rect(p.center_x - w / 2.0, top_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
-            try svg.textSingleLine(p.center_x, top_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
-
-            // Bottom Box
-            const bot_y = self.footer_top_y;
-            try svg.rect(p.center_x - w / 2.0, bot_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
-            try svg.textSingleLine(p.center_x, bot_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
-        }
-        try svg.endGroup();
-
-        try svg.endSvg();
     }
 };
 
