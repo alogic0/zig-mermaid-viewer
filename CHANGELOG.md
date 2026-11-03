@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-11-03
+
+### Added
+- Configurable word wrapping and measured node/header/note heights.
+- Flowchart self-links and separate routes for parallel and opposite links.
+- Workflow regression coverage for long labels, cycles and 72-node graphs.
+
+### Fixed
+- Emit each logical long-edge label once after dummy insertion.
+- Keep sequence notes and self-message labels inside the scene bounds.
+- Measure event rows and activation endpoints from one stored timeline.
+
 ## [0.8.3] - 2026-11-03
 
 ### Fixed

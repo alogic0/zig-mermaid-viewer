@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.8.3";
+pub const version = "0.9.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -56,6 +56,7 @@ pub fn renderDiagramToSvg(allocator: std.mem.Allocator, source: []const u8) Diag
         defer diag.deinit(allocator);
 
         var layout = sequence_layout.SequenceLayout.solve(allocator, &diag, .{}) catch |err| switch (err) {
+            error.InvalidOptions, error.InvalidDiagram, error.LimitExceeded => return error.InvalidSyntax,
             error.EmptyDiagram => return error.EmptyDiagram,
             error.OutOfMemory => return error.OutOfMemory,
         };
@@ -73,13 +74,13 @@ pub fn renderDiagramToSvg(allocator: std.mem.Allocator, source: []const u8) Diag
 
         var layout = sugiyama_layout.FlowchartLayout.solve(allocator, &diag, .{}) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.GraphHasCycles => return error.InvalidSyntax,
+            error.GraphHasCycles, error.InvalidOptions, error.InvalidDiagram, error.LimitExceeded => return error.InvalidSyntax,
         };
         defer layout.deinit(allocator);
 
         return layout.renderSvg(allocator) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.WriteFailed => return error.WriteFailed,
+            error.WriteFailed, error.NoSpaceLeft => return error.WriteFailed,
         };
     }
 
@@ -216,7 +217,7 @@ test "scene admission rejects empty unsupported and bounded inputs" {
 }
 
 fn sceneAllocationProbe(allocator: std.mem.Allocator) !void {
-    for ([_][]const u8{ "graph TD\n A[One] --> B{Two}\n B --> C\n A --> C\n D --> B", "sequenceDiagram\n A->>+B: Hello\n Note over B: Work\n B-->>-A: Bye\n activate A" }) |source| {
+    for ([_][]const u8{ "graph TD\n A[A longer label with several words to wrap without losing any content] --> B{Two}\n B --> C\n A --> C\n D --> B\n A --> A\n A -->|second| B", "sequenceDiagram\n A->>+B: Hello\n Note over B: Work\n B-->>-A: Bye\n activate A" }) |source| {
         var scene = try buildScene(.{ .allocator = allocator, .source = source });
         defer scene.deinit();
         const output = scene.renderSvg(allocator) catch |err| switch (err) {
@@ -276,4 +277,121 @@ test "flow links retain original arrow direction through cycle breaking and inve
         }
         try std.testing.expectEqual(@as(usize, 2), links);
     }
+}
+
+test "flowchart self-links parallel routes and long labels remain explicit" {
+    const source =
+        \\flowchart TD
+        \\  Read[Read a detailed source document with enough words to exercise wrapping across several separate lines]
+        \\  Check{Validate all required fields and decide whether this item is ready for the next processing stage}
+        \\  Save[Save the final result]
+        \\  Read -->|first pass| Check
+        \\  Read -->|second pass| Check
+        \\  Check -->|retry| Read
+        \\  Check -->|repeat| Check
+        \\  Check --> Save
+        \\  Read -->|skip intermediate steps| Save
+    ;
+    const a = std.testing.allocator;
+    var diagram = try flowchart_parser.parse(a, source);
+    defer diagram.deinit(a);
+    var layout = try FlowchartLayout.solve(a, &diagram, .{});
+    defer layout.deinit(a);
+    var scene = try buildScene(.{ .allocator = a, .source = source });
+    defer scene.deinit();
+    var labels: usize = 0;
+    var first: ?[]const u8 = null;
+    var second: ?[]const u8 = null;
+    var edge_labels: usize = 0;
+    for (scene.elements.items) |element| {
+        if (element.key.entity.kind == .flow_node and std.mem.eql(u8, element.key.entity.name, "Read") and element.shape == .text) labels += 1;
+        if (element.shape == .path and element.key.entity.kind == .flow_edge) {
+            if (element.key.entity.index == 0) first = element.shape.path.d;
+            if (element.key.entity.index == 1) second = element.shape.path.d;
+        }
+        if (element.shape == .text and std.mem.eql(u8, element.shape.text.content, "skip intermediate steps")) edge_labels += 1;
+        if (element.shape == .text) {
+            const t = element.shape.text;
+            try std.testing.expect(t.x >= 0 and t.x <= scene.width and t.y >= 0 and t.y <= scene.height);
+        }
+    }
+    try std.testing.expect(labels >= 2);
+    try std.testing.expect(first != null and second != null and !std.mem.eql(u8, first.?, second.?));
+    try std.testing.expectEqual(@as(usize, 1), edge_labels);
+    const direct = try renderDiagramToSvg(a, source);
+    defer a.free(direct);
+    const replay = try scene.renderSvg(a);
+    defer a.free(replay);
+    try std.testing.expectEqualStrings(direct, replay);
+    var loop = try buildScene(.{ .allocator = a, .source = "graph LR\n A[Only node] -->|again| A" });
+    defer loop.deinit();
+    try std.testing.expect(loop.elements.items[0].shape == .path);
+    try std.testing.expectEqualStrings("arrow", loop.elements.items[0].shape.path.marker_end.?);
+}
+
+test "larger workflow layout has disjoint nodes bounded output and no lost edge labels" {
+    const a = std.testing.allocator;
+    var source = std.Io.Writer.Allocating.init(a);
+    defer source.deinit();
+    try source.writer.writeAll("graph LR\n");
+    for (0..72) |i| try source.writer.print(" N{d}[Stage {d}]\n", .{ i, i });
+    for (0..71) |i| try source.writer.print(" N{d} --> N{d}\n", .{ i, i + 1 });
+    try source.writer.writeAll(" N0 -->|long transition| N71\n N30 --> N8\n N5 --> N5\n");
+    const bytes = source.written();
+    var diagram = try flowchart_parser.parse(a, bytes);
+    defer diagram.deinit(a);
+    var layout = try FlowchartLayout.solve(a, &diagram, .{});
+    defer layout.deinit(a);
+    for (layout.graph.nodes.items, 0..) |node, i| {
+        if (node.is_dummy) continue;
+        for (layout.graph.nodes.items[0..i]) |other| {
+            if (other.is_dummy) continue;
+            const overlap_x = @abs(node.x - other.x) < (node.width + other.width) / 2;
+            const overlap_y = @abs(node.y - other.y) < (node.height + other.height) / 2;
+            try std.testing.expect(!(overlap_x and overlap_y));
+        }
+    }
+    var storage: [2 * 1024 * 1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&storage);
+    var scene = try buildScene(.{ .allocator = fixed.allocator(), .source = bytes });
+    defer scene.deinit();
+    try std.testing.expect(std.math.isFinite(scene.width) and std.math.isFinite(scene.height));
+    var count: usize = 0;
+    for (scene.elements.items) |element| if (element.shape == .text and std.mem.eql(u8, element.shape.text.content, "long transition")) {
+        count += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expect(scene.elements.items.len < 2048);
+    try std.testing.expectError(error.InvalidOptions, FlowchartLayout.solve(a, &diagram, .{ .parallel_spacing = std.math.nan(f32) }));
+}
+
+test "sequence long labels notes and self messages fit their measured scene" {
+    const source =
+        \\sequenceDiagram
+        \\ title A detailed title for a processing workflow with retries and explicit review
+        \\ participant Reader as A reader reviewing a detailed source document before processing
+        \\ participant Engine as A processing engine with a descriptive participant label
+        \\ Reader->>+Engine: Please validate every required field and produce a complete readable report for review
+        \\ Note left of Reader: This explanatory note contains enough words to wrap over several lines without escaping its box
+        \\ Engine->>Engine: Repeat the local consistency check with all source fields before returning the final result
+        \\ Note over Reader,Engine: The review covers both participants and should remain fully visible
+        \\ Engine-->>-Reader: Here is a complete result with the original source data preserved
+    ;
+    var scene = try buildScene(.{ .allocator = std.testing.allocator, .source = source });
+    defer scene.deinit();
+    var note_lines: usize = 0;
+    for (scene.elements.items) |element| switch (element.shape) {
+        .rect => |r| try std.testing.expect(r.x >= 0 and r.y >= 0 and r.x + r.width <= scene.width + 0.1 and r.y + r.height <= scene.height + 0.1),
+        .text => |t| {
+            try std.testing.expect(t.x >= 0 and t.x <= scene.width and t.y >= 0 and t.y <= scene.height);
+            if (std.mem.eql(u8, element.class, "zig-diagram-note-text")) note_lines += 1;
+        },
+        else => {},
+    };
+    try std.testing.expect(note_lines >= 4);
+    const direct = try renderDiagramToSvg(std.testing.allocator, source);
+    defer std.testing.allocator.free(direct);
+    const replay = try scene.renderSvg(std.testing.allocator);
+    defer std.testing.allocator.free(replay);
+    try std.testing.expectEqualStrings(direct, replay);
 }

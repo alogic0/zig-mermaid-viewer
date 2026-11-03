@@ -46,3 +46,21 @@ copied data. On error no scene is returned and candidate allocations are release
 Named node/participant identities survive label edits and source reordering;
 unnamed edge/event identities are positional. GUI hosts own stable compact key
 mapping, marker namespaces, DOM admission, descriptions and interactive policy.
+
+
+## Layout bounds and wrapping
+
+Flowchart and sequence `LayoutOptions.max_label_width` defaults to 200 pixels.
+Labels wrap at word boundaries and explicit line breaks. A word wider than the
+limit remains intact, with its shape expanding to fit. Flow node heights,
+sequence headers, note boxes and timeline rows use measured text heights.
+Self-links route outside their node; parallel and opposite flow links receive
+separate lanes with preserved directions/paint. Long logical edges emit one
+label even when the solver inserts multiple dummy segments.
+
+Use the public layout solvers to select wrapping/lane spacing, then draw into
+`drawing.Builder` for an owned scene. Options reject nonfinite/invalid sizes.
+Source admission and caller allocator budgets remain separate from layout
+quality. The regression workload includes long prose, cycles, self-links,
+parallel links, multi-rank transitions and a 72-node graph inside a 2 MiB fixed
+allocation budget; it is not a universal memory or throughput guarantee.

@@ -1,36 +1,23 @@
-//! Layout solver and SVG renderer for sequence diagrams.
-//! Solves 1D dual-axis placement (lifeline columns and timeline rows) and emits clean SVG.
+//! Shared bounded layout and drawing for sequence diagrams.
 const std = @import("std");
 const parser = @import("sequence_parser.zig");
 const font_mod = @import("font_metrics.zig");
 const svg_mod = @import("svg.zig");
 
 pub const LayoutOptions = struct {
-    font_size: f32 = 14.0,
-    min_col_spacing: f32 = 80.0,
-    participant_padding_x: f32 = 16.0,
-    participant_header_height: f32 = 36.0,
-    row_height: f32 = 48.0,
-    activation_width: f32 = 12.0,
-    margin_x: f32 = 40.0,
-    margin_y: f32 = 30.0,
+    font_size: f32 = 14,
+    min_col_spacing: f32 = 80,
+    participant_padding_x: f32 = 16,
+    participant_header_height: f32 = 36,
+    row_height: f32 = 48,
+    activation_width: f32 = 12,
+    margin_x: f32 = 40,
+    margin_y: f32 = 30,
+    max_label_width: f32 = 200,
 };
-
-pub const ParticipantGeometry = struct {
-    id: u32,
-    center_x: f32,
-    box_width: f32,
-    box_height: f32,
-    label: []const u8,
-    is_actor: bool,
-};
-
-pub const ActivationSpan = struct {
-    participant: u32,
-    y_start: f32,
-    y_end: f32,
-    depth: u16,
-};
+pub const ParticipantGeometry = struct { id: u32, center_x: f32, box_width: f32, box_height: f32, label: []const u8, is_actor: bool };
+pub const ActivationSpan = struct { participant: u32, y_start: f32, y_end: f32, depth: u16, event_index: ?u32 = null };
+const NoteBox = struct { x: f32, width: f32, height: f32 };
 
 pub const SequenceLayout = struct {
     diagram: *const parser.SequenceDiagram,
@@ -41,109 +28,118 @@ pub const SequenceLayout = struct {
     total_height: f32,
     header_bottom_y: f32,
     footer_top_y: f32,
+    arena: std.heap.ArenaAllocator,
+    participant_text: []font_mod.TextLayout,
+    event_text: []font_mod.TextLayout,
+    event_y: []f32,
+    activations: []ActivationSpan,
+    title_text: font_mod.TextLayout,
 
-    pub fn solve(
-        allocator: std.mem.Allocator,
-        diagram: *const parser.SequenceDiagram,
-        options: LayoutOptions,
-    ) !SequenceLayout {
+    pub fn solve(allocator: std.mem.Allocator, diagram: *const parser.SequenceDiagram, options: LayoutOptions) !SequenceLayout {
+        inline for (.{ "font_size", "min_col_spacing", "participant_header_height", "row_height", "activation_width", "max_label_width" }) |field| {
+            const value = @field(options, field);
+            if (!std.math.isFinite(value) or value <= 0) return error.InvalidOptions;
+        }
+        inline for (.{ "participant_padding_x", "margin_x", "margin_y" }) |field| {
+            const value = @field(options, field);
+            if (!std.math.isFinite(value) or value < 0) return error.InvalidOptions;
+        }
+        const count = diagram.participants.items.len;
+        if (count == 0) return error.EmptyDiagram;
+        if (count > std.math.maxInt(u16) or diagram.events.items.len > std.math.maxInt(u32)) return error.LimitExceeded;
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
         const font = font_mod.Font.init(options.font_size);
-        const p_count = diagram.participants.items.len;
-        if (p_count == 0) return error.EmptyDiagram;
-
-        const part_geoms = try allocator.alloc(ParticipantGeometry, p_count);
-        errdefer allocator.free(part_geoms);
-
-        // 1. Calculate individual participant widths
-        for (diagram.participants.items, 0..) |p, i| {
-            const label_w = font.stringWidth(p.label);
-            const box_w = @max(options.min_col_spacing, label_w + options.participant_padding_x * 2.0);
-            part_geoms[i] = .{
-                .id = p.id,
-                .center_x = 0,
-                .box_width = box_w,
-                .box_height = options.participant_header_height,
-                .label = p.label,
-                .is_actor = p.is_actor,
+        const parts = try a.alloc(ParticipantGeometry, count);
+        const part_text = try a.alloc(font_mod.TextLayout, count);
+        var header_height = options.participant_header_height;
+        for (diagram.participants.items, 0..) |participant, i| {
+            part_text[i] = try font.wrapText(a, participant.label, options.max_label_width);
+            header_height = @max(header_height, part_text[i].height + 16);
+            parts[i] = .{ .id = @intCast(i), .center_x = 0, .box_width = @max(options.min_col_spacing, part_text[i].width + 2 * options.participant_padding_x), .box_height = 0, .label = participant.label, .is_actor = participant.is_actor };
+        }
+        for (parts) |*part| part.box_height = header_height;
+        const event_text = try a.alloc(font_mod.TextLayout, diagram.events.items.len);
+        const event_y = try a.alloc(f32, diagram.events.items.len);
+        var number: usize = 1;
+        for (diagram.events.items, 0..) |event, i| {
+            const text: []const u8 = switch (event) {
+                .message => |m| blk: {
+                    if (m.from >= count or m.to >= count) return error.InvalidDiagram;
+                    if (!diagram.autonumber) break :blk m.text;
+                    const value = try std.fmt.allocPrint(a, "[{d}] {s}", .{ number, m.text });
+                    number += 1;
+                    break :blk value;
+                },
+                .note => |n| blk: {
+                    if (n.first_participant >= count or (n.second_participant != null and n.second_participant.? >= count)) return error.InvalidDiagram;
+                    break :blk n.text;
+                },
+                .activate, .deactivate => |id| blk: {
+                    if (id >= count) return error.InvalidDiagram;
+                    break :blk "";
+                },
             };
+            event_text[i] = try font.wrapText(a, text, options.max_label_width);
         }
-
-        // 2. Measure required spacing between adjacent participants based on messages/notes between them
-        var cur_x = options.margin_x + part_geoms[0].box_width / 2.0;
-        part_geoms[0].center_x = cur_x;
-
-        var i: usize = 0;
-        while (i < p_count - 1) : (i += 1) {
-            const p1 = &part_geoms[i];
-            const p2 = &part_geoms[i + 1];
-
-            // Base minimum distance between centers
-            var min_dist = (p1.box_width + p2.box_width) / 2.0 + 20.0;
-
-            // Check if any message between adjacent participants i and i+1 needs more room
-            for (diagram.events.items) |ev| {
-                if (ev == .message) {
-                    const m = ev.message;
-                    if ((m.from == i and m.to == i + 1) or (m.from == i + 1 and m.to == i)) {
-                        const msg_w = font.stringWidth(m.text) + 40.0; // padding + arrow head
-                        if (msg_w > min_dist) min_dist = msg_w;
-                    }
-                }
-            }
-
-            cur_x += min_dist;
-            p2.center_x = cur_x;
+        parts[0].center_x = options.margin_x + parts[0].box_width / 2;
+        for (parts[1..], 1..) |*part, i| {
+            var distance = (parts[i - 1].box_width + part.box_width) / 2 + 20;
+            for (diagram.events.items, 0..) |event, j| if (event == .message) {
+                const m = event.message;
+                if ((m.from == i - 1 and m.to == i) or (m.from == i and m.to == i - 1)) distance = @max(distance, event_text[j].width + 40);
+            };
+            part.center_x = parts[i - 1].center_x + distance;
         }
-
-        const total_w = cur_x + part_geoms[p_count - 1].box_width / 2.0 + options.margin_x;
-
-        // 3. Vertical timeline progression
-        var title_offset: f32 = 0;
-        if (diagram.title != null) {
-            title_offset = 32.0;
-        }
-
-        const header_top = options.margin_y + title_offset;
-        const header_bottom = header_top + options.participant_header_height;
-
-        var cur_y = header_bottom + 24.0;
-
-        for (diagram.events.items) |ev| {
-            switch (ev) {
-                .message => |m| {
-                    if (m.from == m.to) {
-                        // Self loop
-                        cur_y += options.row_height + 16.0;
-                    } else {
-                        cur_y += options.row_height;
-                    }
-                },
-                .note => |n| {
-                    const note_lines = font.stringWidth(n.text);
-                    const note_h = if (note_lines > 160.0) options.row_height + 14.0 else options.row_height;
-                    cur_y += note_h;
-                },
-                .activate, .deactivate => {},
-            }
-        }
-
-        const footer_top = cur_y + 16.0;
-        const total_h = footer_top + options.participant_header_height + options.margin_y;
-
-        return .{
-            .diagram = diagram,
-            .options = options,
-            .font = font,
-            .participants = part_geoms,
-            .total_width = total_w,
-            .total_height = total_h,
-            .header_bottom_y = header_bottom,
-            .footer_top_y = footer_top,
+        var left: f32 = options.margin_x;
+        var right = parts[count - 1].center_x + parts[count - 1].box_width / 2;
+        for (diagram.events.items, 0..) |event, i| switch (event) {
+            .note => |note| {
+                const box = noteBox(parts, note, event_text[i]);
+                left = @min(left, box.x);
+                right = @max(right, box.x + box.width);
+            },
+            .message => |message| if (message.from == message.to) {
+                right = @max(right, parts[message.from].center_x + 42 + event_text[i].width);
+            },
+            else => {},
         };
+        const shift = options.margin_x - left;
+        for (parts) |*part| part.center_x += shift;
+        const title_text = try font.wrapText(a, diagram.title orelse "", options.max_label_width * 2);
+        const header_bottom = options.margin_y + (if (diagram.title != null) title_text.height + 16 else @as(f32, 0)) + header_height;
+        var y = header_bottom + 12;
+        var timeline_y = y;
+        const stacks = try a.alloc(std.ArrayList(f32), count);
+        for (stacks) |*stack| stack.* = .empty;
+        var activations = std.ArrayList(ActivationSpan).empty;
+        for (diagram.events.items, 0..) |event, i| {
+            event_y[i] = y;
+            switch (event) {
+                .activate => |id| try stacks[id].append(a, timeline_y),
+                .deactivate => |id| if (stacks[id].pop()) |start| {
+                    try activations.append(a, .{ .participant = id, .y_start = start, .y_end = timeline_y, .depth = @intCast(stacks[id].items.len), .event_index = @intCast(i) });
+                },
+                .message => |m| {
+                    event_y[i] = y + event_text[i].height + 10;
+                    timeline_y = event_y[i];
+                    y += @max(options.row_height, event_text[i].height + (if (m.from == m.to) @as(f32, 40) else 24));
+                },
+                .note => {
+                    y += @max(options.row_height, event_text[i].height + 24);
+                    timeline_y = y;
+                },
+            }
+        }
+        for (stacks, 0..) |stack, id| for (stack.items, 0..) |start, depth| {
+            try activations.append(a, .{ .participant = @intCast(id), .y_start = start, .y_end = y, .depth = @intCast(depth) });
+        };
+        return .{ .diagram = diagram, .options = options, .font = font, .participants = parts, .total_width = @max(right + shift + options.margin_x, title_text.width + 2 * options.margin_x), .total_height = y + 16 + header_height + options.margin_y, .header_bottom_y = header_bottom, .footer_top_y = y + 16, .arena = arena, .participant_text = part_text, .event_text = event_text, .event_y = event_y, .activations = activations.items, .title_text = title_text };
     }
 
-    pub fn deinit(self: *SequenceLayout, allocator: std.mem.Allocator) void {
-        allocator.free(self.participants);
+    pub fn deinit(self: *SequenceLayout, _: std.mem.Allocator) void {
+        self.arena.deinit();
     }
 
     pub fn renderSvg(self: *const SequenceLayout, allocator: std.mem.Allocator) ![]u8 {
@@ -153,228 +149,98 @@ pub const SequenceLayout = struct {
         return svg.toOwnedSlice();
     }
 
-    /// Emit the same geometry to an SVG writer or another typed drawing sink.
-    /// The sink must copy borrowed strings/points before each call returns.
-    pub fn draw(self: *const SequenceLayout, input: anytype) !void {
-        const allocator: std.mem.Allocator = input.allocator;
-        const svg = input.sink;
-
-        try svg.startSvg(self.total_width, self.total_height);
-        try svg.writeStandardDefs();
-
-        // Title
-        if (self.diagram.title) |title| {
-            try svg.entity(.{ .kind = .title });
-            try svg.textSingleLine(
-                self.total_width / 2.0,
-                self.options.margin_y + 16.0,
-                .middle,
-                "zig-diagram-title",
-                title,
-            );
-        }
-
-        // Lifelines
-        try svg.startGroup("zig-diagram-lifelines");
-        for (self.participants) |p| {
-            try svg.entity(.{ .kind = .lifeline, .name = self.diagram.participants.items[p.id].name });
-            try svg.lineDotted(p.center_x, self.header_bottom_y, p.center_x, self.footer_top_y, "5,5", "zig-diagram-lifeline", null);
-        }
-        try svg.endGroup();
-
-        // Paint activation bars behind messages and notes.
-        try self.drawEvents(.{ .allocator = allocator, .sink = svg, .activations_only = true });
-        try self.drawEvents(.{ .allocator = allocator, .sink = svg, .activations_only = false });
-
-        // Top & Bottom Participant Header Boxes
-        try svg.startGroup("zig-diagram-participants");
-        for (self.participants) |p| {
-            try svg.entity(.{ .kind = .participant, .name = self.diagram.participants.items[p.id].name });
-            const h = p.box_height;
-            const w = p.box_width;
-
-            // Top Box
-            const top_y = self.header_bottom_y - h;
-            try svg.rect(p.center_x - w / 2.0, top_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
-            try svg.textSingleLine(p.center_x, top_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
-
-            // Bottom Box
-            const bot_y = self.footer_top_y;
-            try svg.rect(p.center_x - w / 2.0, bot_y, w, h, 4.0, 4.0, "zig-diagram-node-box");
-            try svg.textSingleLine(p.center_x, bot_y + h / 2.0 + 5.0, .middle, "zig-diagram-label", p.label);
-        }
-        try svg.endGroup();
-
-        try svg.endSvg();
+    fn drawText(self: *const SequenceLayout, sink: anytype, input: struct { x: f32, top: f32, anchor: svg_mod.TextAnchor = .middle, class: []const u8, layout: font_mod.TextLayout }) !void {
+        for (input.layout.lines, 0..) |line, i| try sink.textSingleLine(input.x, input.top + self.font.baselineOffset() + @as(f32, @floatFromInt(i)) * self.font.lineHeight(), input.anchor, input.class, line.text);
     }
-    fn drawEvents(self: *const SequenceLayout, input: anytype) !void {
-        const allocator: std.mem.Allocator = input.allocator;
-        const svg = input.sink;
-        const activations_only: bool = input.activations_only;
-        // Activations & Messages & Notes
-        var cur_y = self.header_bottom_y + 24.0;
-        var msg_number: u32 = 1;
 
-        // First pass: Collect activations
-        var active_stacks = try allocator.alloc(std.ArrayList(f32), self.participants.len);
-        defer {
-            for (active_stacks) |*st| st.deinit(allocator);
-            allocator.free(active_stacks);
+    pub fn draw(self: *const SequenceLayout, input: anytype) !void {
+        const sink = input.sink;
+        try sink.startSvg(self.total_width, self.total_height);
+        try sink.writeStandardDefs();
+        if (self.diagram.title != null) {
+            try sink.entity(.{ .kind = .title });
+            try self.drawText(sink, .{ .x = self.total_width / 2, .top = self.options.margin_y, .class = "zig-diagram-title", .layout = self.title_text });
         }
-        for (active_stacks) |*st| {
-            st.* = std.ArrayList(f32).empty;
+        try sink.startGroup("zig-diagram-lifelines");
+        for (self.participants) |part| {
+            try sink.entity(.{ .kind = .lifeline, .name = self.diagram.participants.items[part.id].name });
+            try sink.lineDotted(part.center_x, self.header_bottom_y, part.center_x, self.footer_top_y, "5,5", "zig-diagram-lifeline", null);
         }
-
-        try svg.startGroup(if (activations_only) "zig-diagram-activations" else "zig-diagram-messages");
-
-        for (self.diagram.events.items, 0..) |ev, event_index| {
-            try svg.entity(.{ .kind = .event, .index = @as(u32, @intCast(event_index)) });
-            switch (ev) {
-                .activate => |p_id| {
-                    if (p_id < active_stacks.len) {
-                        try active_stacks[p_id].append(allocator, cur_y);
-                    }
-                },
-                .deactivate => |p_id| {
-                    if (p_id < active_stacks.len and active_stacks[p_id].items.len > 0) {
-                        const start_y = active_stacks[p_id].pop().?;
-                        const p = self.participants[p_id];
-                        const act_w = self.options.activation_width;
-                        if (activations_only) try svg.rect(
-                            p.center_x - act_w / 2.0,
-                            start_y,
-                            act_w,
-                            cur_y - start_y,
-                            2.0,
-                            2.0,
-                            "zig-diagram-activation",
-                        );
-                    }
-                },
+        try sink.endGroup();
+        try sink.startGroup("zig-diagram-activations");
+        for (self.activations) |span| {
+            const part = self.participants[span.participant];
+            if (span.event_index) |index| try sink.entity(.{ .kind = .event, .index = index }) else try sink.entity(.{ .kind = .activation, .name = self.diagram.participants.items[part.id].name, .index = @as(u32, span.depth) });
+            try sink.rect(part.center_x - self.options.activation_width / 2 + @as(f32, @floatFromInt(span.depth)) * 3, span.y_start, self.options.activation_width, @max(0, span.y_end - span.y_start), 2, 2, "zig-diagram-activation");
+        }
+        try sink.endGroup();
+        try sink.startGroup("zig-diagram-messages");
+        for (self.diagram.events.items, 0..) |event, i| {
+            try sink.entity(.{ .kind = .event, .index = @as(u32, @intCast(i)) });
+            const y = self.event_y[i];
+            switch (event) {
                 .message => |m| {
-                    const from_p = self.participants[m.from];
-                    const to_p = self.participants[m.to];
-
-                    const arrow_marker = switch (m.msg_type) {
+                    const from = self.participants[m.from].center_x;
+                    const to = self.participants[m.to].center_x;
+                    const marker = switch (m.msg_type) {
                         .solid_arrow, .dotted_arrow => "arrow",
-                        .solid_open, .dotted_open, .solid_async, .dotted_async => "arrow-open",
                         .solid_cross, .dotted_cross => "cross",
+                        else => "arrow-open",
                     };
-
-                    const is_dotted = (m.msg_type == .dotted_arrow or
-                        m.msg_type == .dotted_open or
-                        m.msg_type == .dotted_cross or
-                        m.msg_type == .dotted_async);
-
-                    const line_class = if (is_dotted) "zig-diagram-edge-line zig-diagram-edge-dotted" else "zig-diagram-edge-line";
-
+                    const dotted = switch (m.msg_type) {
+                        .dotted_arrow, .dotted_open, .dotted_async, .dotted_cross => true,
+                        else => false,
+                    };
+                    const class = if (dotted) "zig-diagram-edge-line zig-diagram-edge-dotted" else "zig-diagram-edge-line";
                     if (m.from == m.to) {
-                        // Self loop message
-                        const loop_w: f32 = 36.0;
-                        const loop_h: f32 = 24.0;
-                        const start_x = from_p.center_x;
-                        const self_line_class = if (is_dotted)
-                            "zig-diagram-edge-line zig-diagram-self-arrow zig-diagram-edge-dotted"
-                        else
-                            "zig-diagram-edge-line zig-diagram-self-arrow";
-                        const path_d = try std.fmt.allocPrint(
-                            allocator,
-                            "M {d:.1} {d:.1} L {d:.1} {d:.1} L {d:.1} {d:.1} L {d:.1} {d:.1}",
-                            .{ start_x, cur_y, start_x + loop_w, cur_y, start_x + loop_w, cur_y + loop_h, start_x, cur_y + loop_h },
-                        );
-                        defer allocator.free(path_d);
-                        if (!activations_only) try svg.path(path_d, self_line_class, arrow_marker);
-
-                        if (m.text.len > 0) {
-                            if (!activations_only) try svg.textSingleLine(
-                                start_x + loop_w + 6.0,
-                                cur_y + loop_h / 2.0 + 4.0,
-                                .start,
-                                "zig-diagram-label",
-                                m.text,
-                            );
-                        }
-                        cur_y += self.options.row_height + 16.0;
+                        const d = try std.fmt.allocPrint(input.allocator, "M {d:.1} {d:.1} L {d:.1} {d:.1} L {d:.1} {d:.1} L {d:.1} {d:.1}", .{ from, y, from + 36, y, from + 36, y + 24, from, y + 24 });
+                        defer input.allocator.free(d);
+                        try sink.path(d, if (dotted) "zig-diagram-edge-line zig-diagram-self-arrow zig-diagram-edge-dotted" else "zig-diagram-edge-line zig-diagram-self-arrow", marker);
+                        try self.drawText(sink, .{ .x = from + 42, .top = y + 12 - self.event_text[i].height / 2, .anchor = .start, .class = "zig-diagram-label", .layout = self.event_text[i] });
                     } else {
-                        // Point-to-point message
-                        const x1 = from_p.center_x;
-                        const x2 = to_p.center_x;
-
-                        if (is_dotted) {
-                            if (!activations_only) try svg.lineDotted(x1, cur_y, x2, cur_y, "4,4", line_class, arrow_marker);
-                        } else {
-                            if (!activations_only) try svg.line(x1, cur_y, x2, cur_y, line_class, arrow_marker);
-                        }
-
-                        // Message text and optional autonumber
-                        if (m.text.len > 0 or self.diagram.autonumber) {
-                            const mid_x = (x1 + x2) / 2.0;
-                            if (self.diagram.autonumber) {
-                                const formatted_msg = try std.fmt.allocPrint(
-                                    allocator,
-                                    "[{d}] {s}",
-                                    .{ msg_number, m.text },
-                                );
-                                defer allocator.free(formatted_msg);
-                                if (!activations_only) try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", formatted_msg);
-                                msg_number += 1;
-                            } else {
-                                if (!activations_only) try svg.textSingleLine(mid_x, cur_y - 8.0, .middle, "zig-diagram-label", m.text);
-                            }
-                        }
-
-                        cur_y += self.options.row_height;
+                        if (dotted) try sink.lineDotted(from, y, to, y, "4,4", class, marker) else try sink.line(from, y, to, y, class, marker);
+                        try self.drawText(sink, .{ .x = (from + to) / 2, .top = y - self.event_text[i].height - 8, .class = "zig-diagram-label", .layout = self.event_text[i] });
                     }
                 },
-                .note => |n| {
-                    const p1 = self.participants[n.first_participant];
-                    var note_w: f32 = 140.0;
-                    var note_x: f32 = p1.center_x - note_w / 2.0;
-
-                    if (n.second_participant) |p2_id| {
-                        const p2 = self.participants[p2_id];
-                        const left_x = @min(p1.center_x, p2.center_x);
-                        const right_x = @max(p1.center_x, p2.center_x);
-                        note_x = left_x - 10.0;
-                        note_w = (right_x - left_x) + 20.0;
-                    } else {
-                        switch (n.placement) {
-                            .over => note_x = p1.center_x - note_w / 2.0,
-                            .left_of => note_x = p1.center_x - note_w - 12.0,
-                            .right_of => note_x = p1.center_x + 12.0,
-                        }
-                    }
-
-                    const note_h: f32 = 32.0;
-                    if (!activations_only) try svg.rect(note_x, cur_y - 12.0, note_w, note_h, 3.0, 3.0, "zig-diagram-note-box");
-                    if (!activations_only) try svg.textSingleLine(note_x + note_w / 2.0, cur_y + 8.0, .middle, "zig-diagram-note-text", n.text);
-
-                    cur_y += self.options.row_height;
+                .note => |note| {
+                    const box = noteBox(self.participants, note, self.event_text[i]);
+                    try sink.rect(box.x, y, box.width, box.height, 3, 3, "zig-diagram-note-box");
+                    try self.drawText(sink, .{ .x = box.x + box.width / 2, .top = y + 8, .class = "zig-diagram-note-text", .layout = self.event_text[i] });
                 },
+                else => {},
             }
         }
-
-        // Close any dangling activations that were not explicitly deactivated
-        for (active_stacks, 0..) |st, p_id| {
-            for (st.items, 0..) |start_y, depth| {
-                try svg.entity(.{ .kind = .activation, .name = self.diagram.participants.items[p_id].name, .index = @as(u32, @intCast(depth)) });
-                const p = self.participants[p_id];
-                const act_w = self.options.activation_width;
-                if (activations_only) try svg.rect(
-                    p.center_x - act_w / 2.0,
-                    start_y,
-                    act_w,
-                    cur_y - start_y,
-                    2.0,
-                    2.0,
-                    "zig-diagram-activation",
-                );
+        try sink.endGroup();
+        try sink.startGroup("zig-diagram-participants");
+        for (self.participants, 0..) |part, i| {
+            try sink.entity(.{ .kind = .participant, .name = self.diagram.participants.items[part.id].name });
+            for ([2]f32{ self.header_bottom_y - part.box_height, self.footer_top_y }) |y| {
+                try sink.rect(part.center_x - part.box_width / 2, y, part.box_width, part.box_height, 4, 4, "zig-diagram-node-box");
+                try self.drawText(sink, .{ .x = part.center_x, .top = y + (part.box_height - self.participant_text[i].height) / 2, .class = "zig-diagram-label", .layout = self.participant_text[i] });
             }
         }
-
-        try svg.endGroup();
+        try sink.endGroup();
+        try sink.endSvg();
     }
 };
+
+fn noteBox(parts: []const ParticipantGeometry, note: parser.Note, text: font_mod.TextLayout) NoteBox {
+    const first = parts[note.first_participant].center_x;
+    var width = @max(140, text.width + 16);
+    var x: f32 = first - width / 2;
+    if (note.second_participant) |id| {
+        const second = parts[id].center_x;
+        width = @max(width, @abs(second - first) + 20);
+        x = (first + second) / 2 - width / 2;
+    } else {
+        switch (note.placement) {
+            .over => {},
+            .left_of => x = first - width - 12,
+            .right_of => x = first + 12,
+        }
+    }
+    return .{ .x = x, .width = width, .height = text.height + 16 };
+}
 
 test "sequence layout solves positions and produces valid svg" {
     const src =

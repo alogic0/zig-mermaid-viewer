@@ -17,6 +17,10 @@ pub const LayoutOptions = struct {
     margin_x: f32 = 36.0,
     margin_y: f32 = 36.0,
     crossing_iterations: usize = 6,
+    max_label_width: f32 = 200.0,
+    node_padding_y: f32 = 10.0,
+    parallel_spacing: f32 = 40.0,
+    self_loop_spacing: f32 = 48.0,
 };
 
 pub const FlowchartLayout = struct {
@@ -24,6 +28,7 @@ pub const FlowchartLayout = struct {
     options: LayoutOptions,
     font: font_mod.Font,
     graph: graph_mod.DirectedGraph,
+    link_indices: []usize,
     layered: layering_mod.LayeredGraph,
     total_width: f32,
     total_height: f32,
@@ -33,6 +38,15 @@ pub const FlowchartLayout = struct {
         diagram: *const parser.FlowchartDiagram,
         options: LayoutOptions,
     ) !FlowchartLayout {
+        inline for (.{ "font_size", "node_height", "max_label_width", "parallel_spacing", "self_loop_spacing" }) |field| {
+            const value = @field(options, field);
+            if (!std.math.isFinite(value) or value <= 0) return error.InvalidOptions;
+        }
+        inline for (.{ "node_padding_x", "node_padding_y", "node_spacing", "layer_spacing", "margin_x", "margin_y" }) |field| {
+            const value = @field(options, field);
+            if (!std.math.isFinite(value) or value < 0) return error.InvalidOptions;
+        }
+        if (diagram.nodes.items.len > std.math.maxInt(u16)) return error.LimitExceeded;
         const font = font_mod.Font.init(options.font_size);
 
         var g = graph_mod.DirectedGraph.init();
@@ -40,17 +54,18 @@ pub const FlowchartLayout = struct {
 
         // 1. Add all nodes to DirectedGraph with measured bounds
         for (diagram.nodes.items) |n| {
-            const label_w = font.stringWidth(n.label);
-            var node_w = @max(70.0, label_w + options.node_padding_x * 2.0);
-            var node_h = options.node_height;
+            const text = try font.wrapText(allocator, n.label, options.max_label_width);
+            defer allocator.free(text.lines);
+            var node_w = @max(70.0, text.width + options.node_padding_x * 2.0);
+            var node_h = @max(options.node_height, text.height + options.node_padding_y * 2.0);
 
             switch (n.shape) {
                 .rhombus => {
-                    node_w += 32.0;
-                    node_h += 16.0;
+                    node_w *= 2.0;
+                    node_h *= 2.0;
                 },
                 .circle => {
-                    const dia = @max(node_w, node_h) + 16.0;
+                    const dia = @sqrt(node_w * node_w + node_h * node_h);
                     node_w = dia;
                     node_h = dia;
                 },
@@ -65,9 +80,24 @@ pub const FlowchartLayout = struct {
             g.nodes.items[n_id].height = node_h;
         }
 
-        // 2. Add all links
-        for (diagram.links.items) |lnk| {
-            _ = try g.addEdge(allocator, lnk.from, lnk.to, lnk.text);
+        // Self-links are drawn outside their node and do not constrain ranks.
+        const link_indices = try allocator.alloc(usize, diagram.links.items.len);
+        errdefer allocator.free(link_indices);
+        var route_padding: f32 = 0;
+        for (diagram.links.items, 0..) |lnk, link_index| {
+            if (lnk.from >= diagram.nodes.items.len or lnk.to >= diagram.nodes.items.len) return error.InvalidDiagram;
+            if (lnk.from == lnk.to) {
+                var count: usize = 0;
+                for (diagram.links.items) |other| if (other.from == lnk.from and other.to == lnk.to) {
+                    count += 1;
+                };
+                route_padding = @max(route_padding, @as(f32, @floatFromInt(count)) * options.self_loop_spacing + font.stringWidth(lnk.text) / 2.0);
+                continue;
+            }
+            const id = try g.addEdge(allocator, lnk.from, lnk.to, "");
+            link_indices[id] = link_index;
+            const lane = parallelLane(diagram, link_index, font, options.parallel_spacing);
+            route_padding = @max(route_padding, @abs(lane.offset) + lane.label_width / 2.0);
         }
 
         // 3. Remove cycles to ensure DAG
@@ -123,7 +153,7 @@ pub const FlowchartLayout = struct {
 
         // Step 6b: Assign cross-axis coordinates (X for TD, Y for LR)
         for (0..layered.num_layers) |l_idx| {
-            var cur_cross: f32 = if (is_horizontal) options.margin_y else options.margin_x;
+            var cur_cross: f32 = route_padding + (if (is_horizontal) options.margin_y else options.margin_x);
 
             for (layered.layers[l_idx].items) |n_id| {
                 const n_node = &g.nodes.items[n_id];
@@ -147,7 +177,7 @@ pub const FlowchartLayout = struct {
             if (cross_end > max_cross) max_cross = cross_end;
         }
 
-        const total_cross = max_cross + (if (is_horizontal) options.margin_y else options.margin_x);
+        const total_cross = max_cross + route_padding + (if (is_horizontal) options.margin_y else options.margin_x);
 
         const total_w = if (is_horizontal) total_main else total_cross;
         const total_h = if (is_horizontal) total_cross else total_main;
@@ -168,6 +198,7 @@ pub const FlowchartLayout = struct {
             .options = options,
             .font = font,
             .graph = g,
+            .link_indices = link_indices,
             .layered = layered,
             .total_width = @max(160.0, total_w),
             .total_height = @max(120.0, total_h),
@@ -177,6 +208,7 @@ pub const FlowchartLayout = struct {
     pub fn deinit(self: *FlowchartLayout, allocator: std.mem.Allocator) void {
         self.layered.deinit(allocator);
         self.graph.deinit(allocator);
+        allocator.free(self.link_indices);
     }
 
     pub fn renderSvg(self: *const FlowchartLayout, allocator: std.mem.Allocator) ![]u8 {
@@ -237,10 +269,13 @@ pub const FlowchartLayout = struct {
         // 2. Render Edges with smooth Bézier splines
         try svg.startGroup("zig-diagram-edges");
         for (self.graph.edges.items) |e| {
-            try svg.entity(.{ .kind = .flow_edge, .index = e.id });
+            const original_index = e.orig_edge orelse e.id;
+            const link_index = self.link_indices[original_index];
+            var segment_key: [48]u8 = undefined;
+            const segment_name: []const u8 = if (e.id == original_index) "" else try std.fmt.bufPrint(&segment_key, "segment-{d}", .{e.id});
+            try svg.entity(.{ .kind = .flow_edge, .index = @as(u32, @intCast(link_index)), .name = segment_name });
             const u = self.graph.nodes.items[e.source];
             const v = self.graph.nodes.items[e.target];
-            const original_index = e.orig_edge orelse e.id;
             const reversed = self.graph.edges.items[original_index].reversed;
             const forward = self.diagram.direction == .top_to_bottom or self.diagram.direction == .left_to_right;
             const sign: f32 = if (forward) 1 else -1;
@@ -267,7 +302,7 @@ pub const FlowchartLayout = struct {
             var line_class: []const u8 = "zig-diagram-edge-line";
 
             // Original link indices survive cycle breaking and dummy insertion.
-            const link = self.diagram.links.items[original_index];
+            const link = self.diagram.links.items[link_index];
             line_class = switch (link.stroke) {
                 .dotted => "zig-diagram-edge-line zig-diagram-edge-dotted",
                 .thick => "zig-diagram-edge-line zig-diagram-edge-thick",
@@ -286,21 +321,22 @@ pub const FlowchartLayout = struct {
                 std.mem.swap(f32, &y1, &y2);
             }
 
-            // Smooth cubic Bézier spline
+            const lane = parallelLane(self.diagram, link_index, self.font, self.options.parallel_spacing);
+            // Parallel logical links receive separate curves and label lanes.
             var path_d: []u8 = undefined;
             if (is_horizontal) {
                 const mid_x = (x1 + x2) / 2.0;
                 path_d = try std.fmt.allocPrint(
                     allocator,
                     "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}",
-                    .{ x1, y1, mid_x, y1, mid_x, y2, x2, y2 },
+                    .{ x1, y1, mid_x, y1 + lane.offset, mid_x, y2 + lane.offset, x2, y2 },
                 );
             } else {
                 const mid_y = (y1 + y2) / 2.0;
                 path_d = try std.fmt.allocPrint(
                     allocator,
                     "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}",
-                    .{ x1, y1, x1, mid_y, x2, mid_y, x2, y2 },
+                    .{ x1, y1, x1 + lane.offset, mid_y, x2 + lane.offset, mid_y, x2, y2 },
                 );
             }
             defer allocator.free(path_d);
@@ -308,11 +344,39 @@ pub const FlowchartLayout = struct {
             try svg.path(path_d, line_class, arrow_marker);
 
             // Edge label
-            if (e.label.len > 0) {
-                const lbl_x = (x1 + x2) / 2.0;
-                const lbl_y = (y1 + y2) / 2.0 - 4.0;
-                try svg.textSingleLine(lbl_x, lbl_y, .middle, "zig-diagram-edge-label", e.label);
+            if (link.text.len > 0 and (if (reversed) !u.is_dummy else !v.is_dummy)) {
+                const lbl_x = (x1 + x2) / 2.0 + (if (is_horizontal) @as(f32, 0) else lane.offset * 0.75);
+                const lbl_y = (y1 + y2) / 2.0 - 4.0 + (if (is_horizontal) lane.offset * 0.75 else @as(f32, 0));
+                try svg.textSingleLine(lbl_x, lbl_y, .middle, "zig-diagram-edge-label", link.text);
             }
+        }
+        for (self.diagram.links.items, 0..) |link, link_index| {
+            if (link.from != link.to) continue;
+            try svg.entity(.{ .kind = .flow_edge, .index = @as(u32, @intCast(link_index)) });
+            const node = self.graph.nodes.items[link.from];
+            var ordinal: usize = 0;
+            for (self.diagram.links.items[0..link_index]) |earlier| if (earlier.from == link.from and earlier.to == link.to) {
+                ordinal += 1;
+            };
+            const extent = @as(f32, @floatFromInt(ordinal + 1)) * self.options.self_loop_spacing;
+            var bytes: [512]u8 = undefined;
+            const d = if (is_horizontal)
+                try std.fmt.bufPrint(&bytes, "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}", .{ node.x - node.width / 4, node.y + node.height / 2, node.x - node.width / 4, node.y + node.height / 2 + extent, node.x + node.width / 4, node.y + node.height / 2 + extent, node.x + node.width / 4, node.y + node.height / 2 })
+            else
+                try std.fmt.bufPrint(&bytes, "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}", .{ node.x + node.width / 2, node.y - node.height / 4, node.x + node.width / 2 + extent, node.y - node.height / 4, node.x + node.width / 2 + extent, node.y + node.height / 4, node.x + node.width / 2, node.y + node.height / 4 });
+            const marker: ?[]const u8 = switch (link.head) {
+                .arrow => "arrow",
+                .circle => "circle",
+                .cross => "cross",
+                .none => null,
+            };
+            const class = switch (link.stroke) {
+                .solid => "zig-diagram-edge-line",
+                .dotted => "zig-diagram-edge-line zig-diagram-edge-dotted",
+                .thick => "zig-diagram-edge-line zig-diagram-edge-thick",
+            };
+            try svg.path(d, class, marker);
+            if (link.text.len > 0) try svg.textSingleLine(node.x + (if (is_horizontal) @as(f32, 0) else node.width / 2 + extent * 0.75), node.y + (if (is_horizontal) node.height / 2 + extent * 0.75 else @as(f32, -4)), .middle, "zig-diagram-edge-label", link.text);
         }
         try svg.endGroup();
 
@@ -402,14 +466,36 @@ pub const FlowchartLayout = struct {
                 },
             }
 
-            // Node text
-            try svg.textSingleLine(x, y + 5.0, .middle, "zig-diagram-label", pn.label);
+            const text = try self.font.wrapText(allocator, pn.label, self.options.max_label_width);
+            defer allocator.free(text.lines);
+            for (text.lines, 0..) |line, line_index| {
+                const baseline = if (text.lines.len == 1) y + 5 else y - text.height / 2 + self.font.baselineOffset() + @as(f32, @floatFromInt(line_index)) * self.font.lineHeight();
+                try svg.textSingleLine(x, baseline, .middle, "zig-diagram-label", line.text);
+            }
         }
         try svg.endGroup();
 
         try svg.endSvg();
     }
 };
+
+const Lane = struct { offset: f32, label_width: f32 };
+fn parallelLane(diagram: *const parser.FlowchartDiagram, index: usize, font: font_mod.Font, spacing: f32) Lane {
+    const link = diagram.links.items[index];
+    var count: usize = 0;
+    var ordinal: usize = 0;
+    var label_width: f32 = 0;
+    for (diagram.links.items, 0..) |other, other_index| {
+        if ((other.from == link.from and other.to == link.to) or (other.from == link.to and other.to == link.from)) {
+            count += 1;
+            if (other_index < index) ordinal += 1;
+            label_width = @max(label_width, font.stringWidth(other.text));
+        }
+    }
+    if (count < 2) return .{ .offset = 0, .label_width = label_width };
+    const distance = @max(spacing, (label_width + 16) / 0.75);
+    return .{ .offset = (@as(f32, @floatFromInt(ordinal)) - @as(f32, @floatFromInt(count - 1)) / 2) * distance, .label_width = label_width };
+}
 
 test "flowchart layout solves coordinates and produces valid SVG" {
     const src =
