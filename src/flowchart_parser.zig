@@ -255,7 +255,8 @@ fn parseNodeRef(input: []const u8) ?ParsedNodeRef {
     if (std.mem.startsWith(u8, rem_class, ":::")) {
         var c_end: usize = 3;
         while (c_end < rem_class.len and rem_class[c_end] != ' ' and rem_class[c_end] != '\t' and
-            rem_class[c_end] != '-' and rem_class[c_end] != '=' and rem_class[c_end] != '.') : (c_end += 1) {}
+            rem_class[c_end] != '-' and rem_class[c_end] != '=' and rem_class[c_end] != '.') : (c_end += 1)
+        {}
         rem = rem_class[c_end..];
     }
 
@@ -425,7 +426,7 @@ pub fn parse(allocator: std.mem.Allocator, input: []const u8) !FlowchartDiagram 
 
         // Header detection
         if (std.mem.startsWith(u8, line, "graph ") or std.mem.startsWith(u8, line, "flowchart ")) {
-            const dir_str = std.mem.trim(u8, line[if (std.mem.startsWith(u8, line, "graph ")) 6 else 10 ..], " \t\r");
+            const dir_str = std.mem.trim(u8, line[if (std.mem.startsWith(u8, line, "graph ")) 6 else 10..], " \t\r");
             if (std.mem.eql(u8, dir_str, "TD") or std.mem.eql(u8, dir_str, "TB")) {
                 diag.direction = .top_to_bottom;
             } else if (std.mem.eql(u8, dir_str, "BT")) {

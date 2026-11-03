@@ -57,6 +57,8 @@ sequence headers, note boxes and timeline rows use measured text heights.
 Self-links route outside their node; parallel and opposite flow links receive
 separate lanes with preserved directions/paint. Long logical edges emit one
 label even when the solver inserts multiple dummy segments.
+Horizontal layer gaps expand to fit edge-label widths, so labels between
+parallel or cyclic node pairs remain clear of their node boxes.
 
 Use the public layout solvers to select wrapping/lane spacing, then draw into
 `drawing.Builder` for an owned scene. Options reject nonfinite/invalid sizes.

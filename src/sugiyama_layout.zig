@@ -13,6 +13,7 @@ pub const LayoutOptions = struct {
     node_padding_x: f32 = 24.0,
     node_height: f32 = 38.0,
     node_spacing: f32 = 40.0,
+    /// Minimum gap; horizontal layers expand to contain their edge labels.
     layer_spacing: f32 = 56.0,
     margin_x: f32 = 36.0,
     margin_y: f32 = 36.0,
@@ -112,6 +113,14 @@ pub const FlowchartLayout = struct {
 
         // 6. Coordinate Assignment
         const is_horizontal = (diagram.direction == .left_to_right or diagram.direction == .right_to_left);
+        var layer_spacing = options.layer_spacing;
+        if (is_horizontal) {
+            for (diagram.links.items) |link| {
+                if (link.from != link.to and link.text.len > 0) {
+                    layer_spacing = @max(layer_spacing, font.stringWidth(link.text) + 16.0);
+                }
+            }
+        }
 
         // Step 6a: Assign layer-dependent coordinates (Y for TD, X for LR)
         var max_cross_dim: f32 = 0;
@@ -146,10 +155,10 @@ pub const FlowchartLayout = struct {
                 }
             }
 
-            cur_main += layer_max_main + options.layer_spacing;
+            cur_main += layer_max_main + layer_spacing;
         }
 
-        const total_main = cur_main - options.layer_spacing + (if (is_horizontal) options.margin_x else options.margin_y);
+        const total_main = cur_main - layer_spacing + (if (is_horizontal) options.margin_x else options.margin_y);
 
         // Step 6b: Assign cross-axis coordinates (X for TD, Y for LR)
         for (0..layered.num_layers) |l_idx| {
@@ -495,6 +504,26 @@ fn parallelLane(diagram: *const parser.FlowchartDiagram, index: usize, font: fon
     if (count < 2) return .{ .offset = 0, .label_width = label_width };
     const distance = @max(spacing, (label_width + 16) / 0.75);
     return .{ .offset = (@as(f32, @floatFromInt(ordinal)) - @as(f32, @floatFromInt(count - 1)) / 2) * distance, .label_width = label_width };
+}
+
+test "horizontal cycle and parallel edge labels fit between facing node boxes" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "LR", "RL" }) |direction| {
+        const source = try std.fmt.allocPrint(
+            a,
+            "flowchart {s}\n A[Read] --> B[Review]\n A -->|A detailed second review| B\n B -->|revise| A",
+            .{direction},
+        );
+        defer a.free(source);
+        var diagram = try parser.parse(a, source);
+        defer diagram.deinit(a);
+        var layout = try FlowchartLayout.solve(a, &diagram, .{ .layer_spacing = 4 });
+        defer layout.deinit(a);
+        const first = layout.graph.nodes.items[0];
+        const second = layout.graph.nodes.items[1];
+        const gap = @abs(first.x - second.x) - (first.width + second.width) / 2;
+        try std.testing.expect(gap >= layout.font.stringWidth("A detailed second review") + 15.9);
+    }
 }
 
 test "flowchart layout solves coordinates and produces valid SVG" {
