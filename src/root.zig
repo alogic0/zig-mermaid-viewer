@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.9.1";
+pub const version = "0.9.2";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;

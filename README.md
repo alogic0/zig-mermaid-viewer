@@ -2,6 +2,12 @@
 
 A native, local-first Mermaid diagram viewer and typesetter in pure Zig.
 
+`./build.sh version` reads synchronized package metadata; `version set` updates
+the configured fields through the independent `zig-package-version` snapshot.
+File selection and bump policy remain here. See
+[tools/vendor/README.md](tools/vendor/README.md) for provenance and
+`./build.sh test-package-version` for the focused source/configuration check.
+
 ## Component Sub-Libraries
 
 The modular libraries specified in [`PLAN.md`](PLAN.md) are fully implemented within this repository and exported as independent submodules in `build.zig` for modular consumption:
