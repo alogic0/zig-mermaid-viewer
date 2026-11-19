@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.9.3";
+const release_version = "0.9.4";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -63,17 +63,30 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = mermaid });
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run Mermaid viewer tests");
-    const version_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("tools/package_version.zig"),
+    test_step.dependOn(&run_tests.step);
+
+    // Fetch the release tool only when building this repository directly.
+    if (b.pkg_hash.len != 0) return;
+    const package_version = b.dependency("package_version", .{
         .target = b.graph.host,
         .optimize = optimize,
-    }) });
-    const run_version_tests = b.addRunArtifact(version_tests);
-    run_version_tests.setCwd(b.path("."));
-    for (@import("tools/package_version.zig").files) |file| {
-        run_version_tests.addFileInput(b.path(file.path));
-    }
-    b.step("test-package-version", "Verify shared version source and configured release fields").dependOn(&run_version_tests.step);
-    test_step.dependOn(&run_version_tests.step);
-    test_step.dependOn(&run_tests.step);
+    });
+    const updater = package_version.artifact("zig-package-version");
+    const run_version = b.addRunArtifact(updater);
+    run_version.setCwd(b.path("."));
+    run_version.addPassthruArgs();
+    b.step("version", "Read or set the package version").dependOn(&run_version.step);
+
+    const check_version = b.addRunArtifact(updater);
+    check_version.setCwd(b.path("."));
+    check_version.addArg("get");
+    check_version.expectStdOutEqual(release_version ++ "\n");
+    // The CLI reads the files listed in versions.zon on every check.
+    check_version.has_side_effects = true;
+
+    const version_tests = b.addTest(.{ .root_module = package_version.module("package_version") });
+    const test_version = b.step("test-package-version", "Check release fields and run the version helper tests");
+    test_version.dependOn(&check_version.step);
+    test_version.dependOn(&b.addRunArtifact(version_tests).step);
+    test_step.dependOn(test_version);
 }

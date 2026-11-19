@@ -1,9 +1,15 @@
 .{
     .name = .zig_mermaid,
-    .version = "0.9.3",
+    .version = "0.9.4",
     .fingerprint = 0xa10f6223a2a602b0,
     .minimum_zig_version = "0.17.0",
-    .dependencies = .{},
+    .dependencies = .{
+        .package_version = .{
+            .url = "git+https://github.com/alogic0/zig-package-version.git#809950c81ec4b35181e8beb7e51e2b0e7160c503",
+            .hash = "package_version-0.1.0-18r-wYzCAABBCcxai2QaLXXMovTa-SAuydp3RrdAURK8",
+            .lazy = true,
+        },
+    },
     .paths = .{
         ".gitattributes",
         ".gitignore",
@@ -17,5 +23,6 @@
         "build.zig.zon",
         "src",
         "tools",
+        "versions.zon",
     },
 }

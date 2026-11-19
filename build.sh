@@ -23,7 +23,7 @@ if [ "$#" -ge 1 ]; then
     case "$1" in
         version)
             shift
-            exec "${mermaid_zig_exe}" run tools/package_version.zig -- "$@"
+            exec "${mermaid_zig_exe}" build version -- "$@"
             ;;
         update-font-metrics)
             shift

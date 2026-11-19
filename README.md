@@ -120,5 +120,8 @@ and then through Fontconfig. The generator records the font’s SHA-256 digest.
 Changing the filename or directory produces identical output for the same font.
 
 `./build.sh version` prints the package version. `./build.sh version set X.Y.Z`
-updates the manifest, build file, and library together. `./build.sh test-package-version`
-checks those fields and the bundled helper’s checksums. [Helper provenance](tools/vendor/README.md)
+updates the three files listed in `versions.zon`. `./build.sh test-package-version`
+checks that their versions agree and runs the helper’s unit tests. The first
+standalone build fetches the helper from GitHub. To prepare the checkout for
+offline use, run `./build.sh --fetch=all` while online. Applications importing
+the renderer need only the library sources and Zig.

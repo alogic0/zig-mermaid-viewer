@@ -1,3 +1,1 @@
 /build.sh text eol=lf
-/tools/vendor/package_version.SHA256SUMS text eol=lf
-/tools/vendor/package_version/** text eol=lf
