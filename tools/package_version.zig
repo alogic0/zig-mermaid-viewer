@@ -2,7 +2,7 @@ const std = @import("std");
 const shared = @import("vendor/package_version/src/root.zig");
 const FileSpec = shared.FileSpec;
 
-const files = [_]FileSpec{
+pub const files = [_]FileSpec{
     .{
         .path = "build.zig.zon",
         .patterns = &.{.{ .prefix = "    .version = \"", .suffix = "\"," }},
@@ -20,6 +20,21 @@ const files = [_]FileSpec{
 pub fn main(init: std.process.Init) !void {
     const status = try shared.run(init, .{ .files = &files });
     if (status != 0) std.process.exit(status);
+}
+
+test "bundled version helper matches its SHA-256 manifest" {
+    const Sha256 = std.crypto.hash.sha2.Sha256;
+    const hex_len = Sha256.digest_length * 2;
+    const manifest = @embedFile("vendor/package_version.SHA256SUMS");
+    comptime var entries = std.mem.splitScalar(u8, std.mem.trimEnd(u8, manifest, "\r\n"), '\n');
+    inline while (comptime entries.next()) |entry| {
+        const path = comptime std.mem.cutPrefix(u8, entry[hex_len..], "  tools/") orelse
+            @compileError("invalid entry in the package-version checksum manifest");
+        var digest: [Sha256.digest_length]u8 = undefined;
+        Sha256.hash(@embedFile(path), &digest, .{});
+        errdefer std.debug.print("Checksum mismatch for tools/{s}\n", .{path});
+        try std.testing.expectEqualStrings(entry[0..hex_len], &std.fmt.bytesToHex(digest, .lower));
+    }
 }
 
 test "configured version locations are synchronized" {

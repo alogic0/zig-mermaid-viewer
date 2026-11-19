@@ -1,10 +1,11 @@
 .{
     .name = .zig_mermaid,
-    .version = "0.9.2",
+    .version = "0.9.3",
     .fingerprint = 0xa10f6223a2a602b0,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     .paths = .{
+        ".gitattributes",
         ".gitignore",
         "AGENTS.md",
         "CHANGELOG.md",
@@ -15,7 +16,6 @@
         "build.zig",
         "build.zig.zon",
         "src",
-        "tests",
         "tools",
     },
 }

@@ -1,7 +1,12 @@
 #!/bin/sh
 set -eu
 
-mermaid_zig_version="0.17.0"
+mermaid_zig_version="$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)"
+if [ -z "${mermaid_zig_version}" ]; then
+    echo "Missing minimum_zig_version in build.zig.zon." >&2
+    exit 1
+fi
+
 mermaid_zig_exe="${ZIG_EXE:-zig}"
 if ! command -v "${mermaid_zig_exe}" >/dev/null 2>&1; then
     echo "Zig ${mermaid_zig_version} is required. Set ZIG_EXE or add zig to PATH." >&2

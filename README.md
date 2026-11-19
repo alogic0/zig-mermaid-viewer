@@ -1,22 +1,61 @@
 # Zig Mermaid Viewer
 
-A native, local-first Mermaid diagram viewer and typesetter in pure Zig.
+A pure Zig library for rendering Mermaid flowcharts and sequence diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
 
-`./build.sh version` reads synchronized package metadata; `version set` updates
-the configured fields through the independent `zig-package-version` snapshot.
-File selection and bump policy remain here. See
-[tools/vendor/README.md](tools/vendor/README.md) for provenance and
-`./build.sh test-package-version` for the focused source/configuration check.
+## Build and test
+
+Use Zig 0.17.0. From the repository root, run
+
+```sh
+./build.sh
+./build.sh test --summary all
+./build.sh test -Doptimize=safe --summary all
+```
+
+The wrapper checks the version declared in `build.zig.zon`. It uses `zig` from
+`PATH` or the executable selected by `ZIG_EXE`. With the matching compiler,
+you can also run `zig build test` directly.
+
+## Use as a dependency
+
+Set `MERMAID_PACKAGE_URL` to the GitHub source archive URL for the commit you
+want to pin, then run this in your application.
+
+```sh
+zig fetch --save=mermaid "$MERMAID_PACKAGE_URL"
+```
+
+Add the module to your executable in `build.zig`.
+
+```zig
+const dep = b.dependency("mermaid", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("mermaid", dep.module("mermaid"));
+```
+
+Render a diagram and free the returned SVG with the same allocator.
+
+```zig
+const std = @import("std");
+const mermaid = @import("mermaid");
+
+test "render a flowchart" {
+    const allocator = std.testing.allocator;
+    const svg = try mermaid.renderDiagramToSvg(allocator, "graph LR\n A[Read] --> B[Process]");
+    defer allocator.free(svg);
+    try std.testing.expect(std.mem.indexOf(u8, svg, "<svg") != null);
+}
+```
 
 ## Component Sub-Libraries
 
-The modular libraries specified in [`PLAN.md`](PLAN.md) are fully implemented within this repository and exported as independent submodules in `build.zig` for modular consumption:
+Applications can also import individual modules from the package.
 
 | Planned Library | Implementation File(s) | Exported Module | Description |
 | :--- | :--- | :--- | :--- |
 | **`zig-graph`** | [`src/graph.zig`](src/graph.zig) | `graph` | Directed graphs, adjacency lists, topological sort, greedy Feedback Arc Set (FAS) cycle breaking |
 | **`zig-font-metrics`** | [`src/font_metrics.zig`](src/font_metrics.zig), [`src/font_metrics_data.zig`](src/font_metrics_data.zig) | `font_metrics` | Headless text width measurement and multi-line wrapping with TrueType build generator ([`tools/gen_diagram_font_metrics.zig`](tools/gen_diagram_font_metrics.zig)) |
 | **`zig-svg`** | [`src/svg.zig`](src/svg.zig) | `svg` | Deterministic, type-safe SVG element and attribute generator with semantic CSS classes |
+| Drawing scenes | [`src/drawing.zig`](src/drawing.zig) | `drawing` | Owned shapes, labels, and ordered commands for custom drawing backends |
 | **`zig-mermaid-parser`** | [`src/flowchart_parser.zig`](src/flowchart_parser.zig), [`src/sequence_parser.zig`](src/sequence_parser.zig) | `flowchart_parser`, `sequence_parser` | Zero-dependency AST and parsers for Flowcharts and Sequence diagrams |
 | **`zig-graph-layout`** | [`src/sequence_layout.zig`](src/sequence_layout.zig), [`src/sugiyama_layout.zig`](src/sugiyama_layout.zig) | `sequence_layout`, `sugiyama_layout` | 1D linear timeline solver and 5-stage Sugiyama layered layout engine (layering, crossing, coordinate assignment) |
 | **`zig-mermaid`** | [`src/root.zig`](src/root.zig) | `mermaid`, `mermaid_viewer` | Unified facade offering high-level `renderDiagramToSvg(allocator, source)` |
@@ -53,7 +92,6 @@ Named node/participant identities survive label edits and source reordering;
 unnamed edge/event identities are positional. GUI hosts own stable compact key
 mapping, marker namespaces, DOM admission, descriptions and interactive policy.
 
-
 ## Layout bounds and wrapping
 
 Flowchart and sequence `LayoutOptions.max_label_width` defaults to 200 pixels.
@@ -72,3 +110,15 @@ Source admission and caller allocator budgets remain separate from layout
 quality. The regression workload includes long prose, cycles, self-links,
 parallel links, multi-rank transitions and a 72-node graph inside a 2 MiB fixed
 allocation budget; it is not a universal memory or throughput guarantee.
+
+## Maintaining generated files
+
+The checked-in text metrics come from Liberation Sans Regular. To regenerate
+them with your own font file, run `./build.sh update-font-metrics LiberationSans-Regular.ttf`.
+With no argument, the wrapper looks for that filename in the repository root
+and then through Fontconfig. The generator records the font’s SHA-256 digest.
+Changing the filename or directory produces identical output for the same font.
+
+`./build.sh version` prints the package version. `./build.sh version set X.Y.Z`
+updates the manifest, build file, and library together. `./build.sh test-package-version`
+checks those fields and the bundled helper’s checksums. [Helper provenance](tools/vendor/README.md)

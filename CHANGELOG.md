@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-11-19
+
+### Fixed
+
+- Read the required Zig version from the package manifest and locate the
+  compiler through `PATH` or `ZIG_EXE`.
+- Verify the bundled version helper with Zig’s SHA-256 implementation during
+  `zig build test`. Keep the checksum-protected files in LF format on checkout.
+- Rerun the version consistency check whenever any of the three version files
+  changes.
+- Record the source font’s SHA-256 digest in generated metrics so the output
+  is reproducible across directories and filenames.
+
 ## [0.9.2] - 2026-11-03
 
 ### Fixed

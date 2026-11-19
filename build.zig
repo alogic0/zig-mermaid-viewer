@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.9.2";
+const release_version = "0.9.3";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -63,8 +63,6 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = mermaid });
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run Mermaid viewer tests");
-    const version_integrity = b.addSystemCommand(&.{ "sha256sum", "--check", "--quiet", "tools/vendor/package_version.SHA256SUMS" });
-    version_integrity.setCwd(b.path("."));
     const version_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/package_version.zig"),
         .target = b.graph.host,
@@ -72,7 +70,9 @@ pub fn build(b: *std.Build) void {
     }) });
     const run_version_tests = b.addRunArtifact(version_tests);
     run_version_tests.setCwd(b.path("."));
-    run_version_tests.step.dependOn(&version_integrity.step);
+    for (@import("tools/package_version.zig").files) |file| {
+        run_version_tests.addFileInput(b.path(file.path));
+    }
     b.step("test-package-version", "Verify shared version source and configured release fields").dependOn(&run_version_tests.step);
     test_step.dependOn(&run_version_tests.step);
     test_step.dependOn(&run_tests.step);

@@ -22,7 +22,7 @@ rollback restore the original permission bits before rename. No automatic bump
 policy, Git operation or publication is introduced.
 
 Run `./build.sh test-package-version -j2 --summary all` and repeat with
-`-Doptimize=ReleaseSafe`. This verifies the selected source digests, shared unit
-tests and the actual configured version fields. Before accepting a snapshot,
-exercise get/set/mismatch/preflight/rollback behavior in disposable copies;
-never use real project files for destructive acceptance fixtures.
+`-Doptimize=safe`. The Zig tests verify the selected source digests and the
+configured version fields and exercise the shared helper. Before accepting a
+snapshot, exercise get, set, mismatch, preflight, and rollback in disposable
+copies.
