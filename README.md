@@ -4,7 +4,7 @@ A pure Zig library for rendering Mermaid flowcharts and sequence diagrams to SVG
 
 ## Build and test
 
-Use Zig 0.17.0. From the repository root, run
+Use Zig 0.17.1. From the repository root, run
 
 ```sh
 ./build.sh

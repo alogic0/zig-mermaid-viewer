@@ -1,12 +1,12 @@
 .{
     .name = .zig_mermaid,
-    .version = "0.9.4",
+    .version = "0.9.5",
     .fingerprint = 0xa10f6223a2a602b0,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .package_version = .{
-            .url = "git+https://github.com/alogic0/zig-package-version.git#809950c81ec4b35181e8beb7e51e2b0e7160c503",
-            .hash = "package_version-0.1.0-18r-wYzCAABBCcxai2QaLXXMovTa-SAuydp3RrdAURK8",
+            .url = "git+https://github.com/alogic0/zig-package-version.git#90fcc4f0bc766196e6972fe8ee22728ee12d3db2",
+            .hash = "package_version-0.1.0-18r-wYzCAACF9w4uYQhE3c3VXmjpDjtQFDibfHmgwt0z",
             .lazy = true,
         },
     },
