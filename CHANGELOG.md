@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-10
+
+### Added
+
+- Offline class diagrams with measured attribute and method compartments,
+  labeled associations, hollow inheritance arrowheads, and bounded scene
+  generation. The standalone class SVG includes its title and source description.
+
 ## [0.9.5] - 2026-12-03
 
 - Build and test with Zig 0.17.1 and the matching version helper.

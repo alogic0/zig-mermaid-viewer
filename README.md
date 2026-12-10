@@ -1,6 +1,6 @@
 # Zig Mermaid Viewer
 
-A pure Zig library for rendering Mermaid flowcharts and sequence diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
+A pure Zig library for rendering Mermaid flowcharts, sequence diagrams, and class diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
 
 ## Build and test
 
@@ -56,7 +56,7 @@ Applications can also import individual modules from the package.
 | **`zig-font-metrics`** | [`src/font_metrics.zig`](src/font_metrics.zig), [`src/font_metrics_data.zig`](src/font_metrics_data.zig) | `font_metrics` | Headless text width measurement and multi-line wrapping with TrueType build generator ([`tools/gen_diagram_font_metrics.zig`](tools/gen_diagram_font_metrics.zig)) |
 | **`zig-svg`** | [`src/svg.zig`](src/svg.zig) | `svg` | Deterministic, type-safe SVG element and attribute generator with semantic CSS classes |
 | Drawing scenes | [`src/drawing.zig`](src/drawing.zig) | `drawing` | Owned shapes, labels, and ordered commands for custom drawing backends |
-| **`zig-mermaid-parser`** | [`src/flowchart_parser.zig`](src/flowchart_parser.zig), [`src/sequence_parser.zig`](src/sequence_parser.zig) | `flowchart_parser`, `sequence_parser` | Zero-dependency AST and parsers for Flowcharts and Sequence diagrams |
+| **`zig-mermaid-parser`** | [`src/flowchart_parser.zig`](src/flowchart_parser.zig), [`src/sequence_parser.zig`](src/sequence_parser.zig), [`src/class_parser.zig`](src/class_parser.zig) | `flowchart_parser`, `sequence_parser`, `class_parser` | Zero-dependency parsers for flowcharts, sequence diagrams and class diagrams |
 | **`zig-graph-layout`** | [`src/sequence_layout.zig`](src/sequence_layout.zig), [`src/sugiyama_layout.zig`](src/sugiyama_layout.zig) | `sequence_layout`, `sugiyama_layout` | 1D linear timeline solver and 5-stage Sugiyama layered layout engine (layering, crossing, coordinate assignment) |
 | **`zig-mermaid`** | [`src/root.zig`](src/root.zig) | `mermaid`, `mermaid_viewer` | Unified facade offering high-level `renderDiagramToSvg(allocator, source)` |
 
@@ -91,6 +91,41 @@ copied data. On error no scene is returned and candidate allocations are release
 Named node/participant identities survive label edits and source reordering;
 unnamed edge/event identities are positional. GUI hosts own stable compact key
 mapping, marker namespaces, DOM admission, descriptions and interactive policy.
+
+## Class diagrams
+
+```mermaid
+classDiagram
+  direction LR
+  class Shape
+  class Circle {
+    -float radius
+    +area() float
+  }
+  Shape <|-- Circle
+  Circle --> Renderer : draws
+```
+
+Declare a class with `class Name`, or introduce it as a relationship endpoint.
+Class identifiers begin with an ASCII letter or underscore and may contain
+digits. Add attributes and methods on separate lines in a brace block, or use
+`Name : member`. Parentheses distinguish methods, and the renderer preserves
+visibility prefixes, signatures, and return types as text. Class name, fields
+and operations occupy separate measured compartments.
+
+| Relationship | Supported syntax |
+| --- | --- |
+| Inheritance | `Parent <\|-- Child` or `Child --\|> Parent` |
+| Directed association | `A --> B` or `B <-- A` |
+| Undirected association | `A -- B` |
+
+Each relationship can end with ` : label`. Use `direction TD`, `TB`, `BT`,
+`LR` or `RL` to orient the graph. The parser reports an error for unsupported
+constructs such as multiplicities, stereotypes, namespaces, styling directives
+and additional relationship operators. Hosts can then show the original source.
+The high-level SVG includes a title and escaped source description. The scene API
+lets the host supply its own description with `Scene.renderSvgWithDescription`.
+[Mermaid class diagram syntax](https://mermaid.js.org/syntax/classDiagram.html)
 
 ## Layout bounds and wrapping
 

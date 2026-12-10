@@ -7,6 +7,14 @@ pub const Direction = enum {
     bottom_to_top, // BT
     left_to_right, // LR
     right_to_left, // RL
+
+    pub fn parse(value: []const u8) ?Direction {
+        if (std.mem.eql(u8, value, "TD") or std.mem.eql(u8, value, "TB")) return .top_to_bottom;
+        if (std.mem.eql(u8, value, "BT")) return .bottom_to_top;
+        if (std.mem.eql(u8, value, "LR")) return .left_to_right;
+        if (std.mem.eql(u8, value, "RL")) return .right_to_left;
+        return null;
+    }
 };
 
 pub const NodeShape = enum {
@@ -33,6 +41,7 @@ pub const ArrowHead = enum {
     arrow,
     circle,
     cross,
+    inheritance,
 };
 
 pub const Link = struct {
@@ -57,11 +66,18 @@ pub const Subgraph = struct {
     title: []const u8,
 };
 
+/// Class diagrams reuse the graph solver and retain two measured compartments.
+pub const ClassBox = struct {
+    attributes: std.ArrayList([]const u8) = .empty,
+    methods: std.ArrayList([]const u8) = .empty,
+};
+
 pub const FlowchartDiagram = struct {
     direction: Direction = .top_to_bottom,
     nodes: std.ArrayList(Node),
     links: std.ArrayList(Link),
     subgraphs: std.ArrayList(Subgraph),
+    class_boxes: std.ArrayList(ClassBox) = .empty,
 
     pub fn init() FlowchartDiagram {
         return .{
@@ -73,6 +89,11 @@ pub const FlowchartDiagram = struct {
     }
 
     pub fn deinit(self: *FlowchartDiagram, allocator: std.mem.Allocator) void {
+        for (self.class_boxes.items) |*box| {
+            box.attributes.deinit(allocator);
+            box.methods.deinit(allocator);
+        }
+        self.class_boxes.deinit(allocator);
         self.nodes.deinit(allocator);
         self.links.deinit(allocator);
         self.subgraphs.deinit(allocator);
@@ -427,15 +448,7 @@ pub fn parse(allocator: std.mem.Allocator, input: []const u8) !FlowchartDiagram 
         // Header detection
         if (std.mem.startsWith(u8, line, "graph ") or std.mem.startsWith(u8, line, "flowchart ")) {
             const dir_str = std.mem.trim(u8, line[if (std.mem.startsWith(u8, line, "graph ")) 6 else 10..], " \t\r");
-            if (std.mem.eql(u8, dir_str, "TD") or std.mem.eql(u8, dir_str, "TB")) {
-                diag.direction = .top_to_bottom;
-            } else if (std.mem.eql(u8, dir_str, "BT")) {
-                diag.direction = .bottom_to_top;
-            } else if (std.mem.eql(u8, dir_str, "LR")) {
-                diag.direction = .left_to_right;
-            } else if (std.mem.eql(u8, dir_str, "RL")) {
-                diag.direction = .right_to_left;
-            }
+            if (Direction.parse(dir_str)) |direction| diag.direction = direction;
             continue;
         }
 

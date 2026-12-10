@@ -48,10 +48,22 @@ pub const SvgWriter = struct {
     pub fn entity(_: *SvgWriter, _: anytype) !void {}
 
     pub fn startSvg(self: *SvgWriter, width: f32, height: f32) !void {
+        return self.startSvgWithDescription(width, height, null);
+    }
+
+    pub const Description = struct { title: []const u8, text: []const u8 };
+
+    pub fn startSvgWithDescription(self: *SvgWriter, width: f32, height: f32, description: ?Description) !void {
         try self.writer.writer.print(
-            \\<svg xmlns="http://www.w3.org/2000/svg" class="zig-diagram-svg" viewBox="0 0 {d:.1} {d:.1}" width="{d:.1}" height="{d:.1}">
-            \\
+            \\<svg xmlns="http://www.w3.org/2000/svg" class="zig-diagram-svg" viewBox="0 0 {d:.1} {d:.1}" width="{d:.1}" height="{d:.1}"
         , .{ width, height, width, height });
+        if (description) |label| {
+            try self.writer.writer.writeAll(" role=\"img\"><title>");
+            try EscapeWriter.writeEscaped(&self.writer.writer, label.title);
+            try self.writer.writer.writeAll("</title><desc>");
+            try EscapeWriter.writeEscaped(&self.writer.writer, label.text);
+            try self.writer.writer.writeAll("</desc>\n");
+        } else try self.writer.writer.writeAll(">\n");
     }
 
     pub fn endSvg(self: *SvgWriter) !void {

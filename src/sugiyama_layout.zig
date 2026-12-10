@@ -7,6 +7,7 @@ const layering_mod = @import("sugiyama_layering.zig");
 const crossing_mod = @import("sugiyama_crossing.zig");
 const font_mod = @import("font_metrics.zig");
 const svg_mod = @import("svg.zig");
+const class_layout = @import("class_layout.zig");
 
 pub const LayoutOptions = struct {
     font_size: f32 = 14.0,
@@ -48,13 +49,21 @@ pub const FlowchartLayout = struct {
             if (!std.math.isFinite(value) or value < 0) return error.InvalidOptions;
         }
         if (diagram.nodes.items.len > std.math.maxInt(u16)) return error.LimitExceeded;
+        if (diagram.class_boxes.items.len != 0 and diagram.class_boxes.items.len != diagram.nodes.items.len) return error.InvalidDiagram;
         const font = font_mod.Font.init(options.font_size);
 
         var g = graph_mod.DirectedGraph.init();
         errdefer g.deinit(allocator);
 
         // 1. Add all nodes to DirectedGraph with measured bounds
-        for (diagram.nodes.items) |n| {
+        for (diagram.nodes.items, 0..) |n, index| {
+            const n_id = try g.addNode(allocator, n.id_name);
+            if (diagram.class_boxes.items.len != 0) {
+                const size = class_layout.measure(font, n.id_name, diagram.class_boxes.items[index], options.node_padding_x, options.node_padding_y);
+                g.nodes.items[n_id].width = size.width;
+                g.nodes.items[n_id].height = size.height;
+                continue;
+            }
             const text = try font.wrapText(allocator, n.label, options.max_label_width);
             defer allocator.free(text.lines);
             var node_w = @max(70.0, text.width + options.node_padding_x * 2.0);
@@ -76,7 +85,6 @@ pub const FlowchartLayout = struct {
                 else => {},
             }
 
-            const n_id = try g.addNode(allocator, n.id_name);
             g.nodes.items[n_id].width = node_w;
             g.nodes.items[n_id].height = node_h;
         }
@@ -317,12 +325,13 @@ pub const FlowchartLayout = struct {
                 .thick => "zig-diagram-edge-line zig-diagram-edge-thick",
                 .solid => "zig-diagram-edge-line",
             };
-            if (if (reversed) !u.is_dummy else !v.is_dummy) {
+            const final_segment = if (reversed) !u.is_dummy else !v.is_dummy;
+            if (final_segment) {
                 arrow_marker = switch (link.head) {
                     .arrow => "arrow",
                     .circle => "circle",
                     .cross => "cross",
-                    .none => null,
+                    .none, .inheritance => null,
                 };
             }
             if (reversed) {
@@ -351,9 +360,14 @@ pub const FlowchartLayout = struct {
             defer allocator.free(path_d);
 
             try svg.path(path_d, line_class, arrow_marker);
+            if (final_segment and link.head == .inheritance) {
+                const dx = if (is_horizontal) (x2 - x1) / 2 else -lane.offset;
+                const dy = if (is_horizontal) -lane.offset else (y2 - y1) / 2;
+                try class_layout.drawInheritance(svg, x2, y2, dx, dy);
+            }
 
             // Edge label
-            if (link.text.len > 0 and (if (reversed) !u.is_dummy else !v.is_dummy)) {
+            if (link.text.len > 0 and final_segment) {
                 const lbl_x = (x1 + x2) / 2.0 + (if (is_horizontal) @as(f32, 0) else lane.offset * 0.75);
                 const lbl_y = (y1 + y2) / 2.0 - 4.0 + (if (is_horizontal) lane.offset * 0.75 else @as(f32, 0));
                 try svg.textSingleLine(lbl_x, lbl_y, .middle, "zig-diagram-edge-label", link.text);
@@ -377,7 +391,7 @@ pub const FlowchartLayout = struct {
                 .arrow => "arrow",
                 .circle => "circle",
                 .cross => "cross",
-                .none => null,
+                .none, .inheritance => null,
             };
             const class = switch (link.stroke) {
                 .solid => "zig-diagram-edge-line",
@@ -396,6 +410,10 @@ pub const FlowchartLayout = struct {
             try svg.entity(.{ .kind = .flow_node, .name = pn.id_name });
             const gn = self.graph.nodes.items[idx];
             if (gn.is_dummy) continue;
+            if (self.diagram.class_boxes.items.len != 0) {
+                try class_layout.draw(svg, gn, pn.id_name, self.diagram.class_boxes.items[idx], self.font, self.options.node_padding_x, self.options.node_padding_y);
+                continue;
+            }
 
             const w = gn.width;
             const h = gn.height;

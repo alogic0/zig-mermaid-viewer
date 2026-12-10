@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.9.5";
+const release_version = "0.10.0";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -41,6 +41,11 @@ pub fn build(b: *std.Build) void {
     });
     _ = b.addModule("flowchart_parser", .{
         .root_source_file = b.path("src/flowchart_parser.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("class_parser", .{
+        .root_source_file = b.path("src/class_parser.zig"),
         .target = target,
         .optimize = optimize,
     });

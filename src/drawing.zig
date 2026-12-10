@@ -44,9 +44,13 @@ pub const Scene = struct {
     /// Returns allocator-owned SVG. Commands replay the layout's original draw
     /// order and group boundaries; geometry is never recalculated here.
     pub fn renderSvg(self: *const Scene, allocator: std.mem.Allocator) ![]u8 {
+        return self.renderSvgWithDescription(allocator, null);
+    }
+
+    pub fn renderSvgWithDescription(self: *const Scene, allocator: std.mem.Allocator, description: ?svg.SvgWriter.Description) ![]u8 {
         var writer = svg.SvgWriter.init(allocator);
         errdefer writer.deinit();
-        try writer.startSvg(self.width, self.height);
+        try writer.startSvgWithDescription(self.width, self.height, description);
         try writer.writeStandardDefs();
         for (self.commands.items) |command| switch (command) {
             .start_group => |class| try writer.startGroup(class),
