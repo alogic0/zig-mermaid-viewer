@@ -1,6 +1,6 @@
 # Zig Mermaid Viewer
 
-A pure Zig library for rendering Mermaid flowcharts, sequence diagrams, and class diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
+A pure Zig library for rendering Mermaid flowcharts, sequence diagrams, class diagrams, and state diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
 
 ## Build and test
 
@@ -56,7 +56,7 @@ Applications can also import individual modules from the package.
 | **`zig-font-metrics`** | [`src/font_metrics.zig`](src/font_metrics.zig), [`src/font_metrics_data.zig`](src/font_metrics_data.zig) | `font_metrics` | Headless text width measurement and multi-line wrapping with TrueType build generator ([`tools/gen_diagram_font_metrics.zig`](tools/gen_diagram_font_metrics.zig)) |
 | **`zig-svg`** | [`src/svg.zig`](src/svg.zig) | `svg` | Deterministic, type-safe SVG element and attribute generator with semantic CSS classes |
 | Drawing scenes | [`src/drawing.zig`](src/drawing.zig) | `drawing` | Owned shapes, labels, and ordered commands for custom drawing backends |
-| **`zig-mermaid-parser`** | [`src/flowchart_parser.zig`](src/flowchart_parser.zig), [`src/sequence_parser.zig`](src/sequence_parser.zig), [`src/class_parser.zig`](src/class_parser.zig) | `flowchart_parser`, `sequence_parser`, `class_parser` | Zero-dependency parsers for flowcharts, sequence diagrams and class diagrams |
+| **`zig-mermaid-parser`** | [Flowchart](src/flowchart_parser.zig), [sequence](src/sequence_parser.zig), [class](src/class_parser.zig), [state](src/state_parser.zig) | `flowchart_parser`, `sequence_parser`, `class_parser`, `state_parser` | Zero-dependency parsers for the supported diagram types |
 | **`zig-graph-layout`** | [`src/sequence_layout.zig`](src/sequence_layout.zig), [`src/sugiyama_layout.zig`](src/sugiyama_layout.zig) | `sequence_layout`, `sugiyama_layout` | 1D linear timeline solver and 5-stage Sugiyama layered layout engine (layering, crossing, coordinate assignment) |
 | **`zig-mermaid`** | [`src/root.zig`](src/root.zig) | `mermaid`, `mermaid_viewer` | Unified facade offering high-level `renderDiagramToSvg(allocator, source)` |
 
@@ -126,6 +126,35 @@ and additional relationship operators. Hosts can then show the original source.
 The high-level SVG includes a title and escaped source description. The scene API
 lets the host supply its own description with `Scene.renderSvgWithDescription`.
 [Mermaid class diagram syntax](https://mermaid.js.org/syntax/classDiagram.html)
+
+## State diagrams
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Idle
+  state "Reading file" as Reading
+  Idle --> Reading : open
+  Reading --> Reading : retry
+  Reading --> [*] : done
+```
+
+Declare a flat state by ID alone, with `state Idle`, or as a transition
+endpoint. Give it a display name with `state "Reading file" as Reading` or
+`Reading : Reading file`. IDs begin with an ASCII letter or underscore and
+may also contain digits. Each ID has one display name.
+
+Directed transitions accept an optional label after a colon. Self-loops,
+parallel transitions and cycles use the graph layout. The optional
+`direction` statement accepts `TD`, `TB`, `BT`, `LR`, or `RL`.
+`[*]` as a source creates a filled start circle. As a destination it creates
+a separate end circle with a concentric dot. Each endpoint counts once toward
+the node budget, and each transition counts toward the edge budget.
+
+Composite and concurrent states, choice/fork/join nodes, notes, and style
+directives reject the entire diagram so a host can show the source. The
+standalone SVG includes a title and an escaped source description.
+[Mermaid state diagram syntax](https://mermaid.js.org/syntax/stateDiagram.html)
 
 ## Layout bounds and wrapping
 

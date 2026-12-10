@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.10.0";
+pub const version = "0.11.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -26,6 +26,8 @@ pub const flowchart_parser = @import("flowchart_parser.zig");
 pub const FlowchartDiagram = flowchart_parser.FlowchartDiagram;
 pub const class_parser = @import("class_parser.zig");
 pub const ClassDiagram = class_parser.ClassDiagram;
+pub const state_parser = @import("state_parser.zig");
+pub const StateDiagram = state_parser.StateDiagram;
 
 pub const sugiyama_layering = @import("sugiyama_layering.zig");
 pub const LayeredGraph = sugiyama_layering.LayeredGraph;
@@ -49,14 +51,15 @@ pub fn renderDiagramToSvg(allocator: std.mem.Allocator, source: []const u8) Diag
     const trimmed = std.mem.trimStart(u8, source, " \t\r\n");
     if (trimmed.len == 0) return error.EmptyDiagram;
 
-    if (std.mem.startsWith(u8, trimmed, "classDiagram")) {
+    const is_state = std.mem.startsWith(u8, trimmed, "stateDiagram-v2");
+    if (is_state or std.mem.startsWith(u8, trimmed, "classDiagram")) {
         var scene = buildScene(.{ .allocator = allocator, .source = source }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.EmptyDiagram => return error.EmptyDiagram,
             else => return error.InvalidSyntax,
         };
         defer scene.deinit();
-        return scene.renderSvgWithDescription(allocator, .{ .title = "Class diagram", .text = source }) catch |err| switch (err) {
+        return scene.renderSvgWithDescription(allocator, .{ .title = if (is_state) "State diagram" else "Class diagram", .text = source }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.WriteFailed => return error.WriteFailed,
         };
@@ -114,6 +117,7 @@ pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const 
     const source = std.mem.trimStart(u8, input.source, " \t\r\n");
     if (source.len == 0) return error.EmptyDiagram;
     const is_class = std.mem.startsWith(u8, source, "classDiagram");
+    const is_state = std.mem.startsWith(u8, source, "stateDiagram-v2");
     var sink = drawing.Builder.init(.{ .allocator = input.allocator, .limits = input.limits.drawing });
     errdefer sink.scene.deinit();
     if (std.mem.startsWith(u8, source, "sequenceDiagram")) {
@@ -123,9 +127,12 @@ pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const 
         var layout = try SequenceLayout.solve(input.allocator, &diagram, .{});
         defer layout.deinit(input.allocator);
         try layout.draw(.{ .allocator = input.allocator, .sink = &sink });
-    } else if (is_class or std.mem.startsWith(u8, source, "graph ") or std.mem.startsWith(u8, source, "flowchart ")) {
+    } else if (is_class or is_state or std.mem.startsWith(u8, source, "graph ") or std.mem.startsWith(u8, source, "flowchart ")) {
+        const limits: @import("graph_syntax.zig").Limits = .{ .max_nodes = input.limits.max_nodes, .max_edges = input.limits.max_edges };
         var diagram = if (is_class)
-            try class_parser.parse(input.allocator, source, .{ .max_nodes = input.limits.max_nodes, .max_edges = input.limits.max_edges })
+            try class_parser.parse(input.allocator, source, limits)
+        else if (is_state)
+            try state_parser.parse(input.allocator, source, limits)
         else
             try flowchart_parser.parse(input.allocator, source);
         defer diagram.deinit(input.allocator);
@@ -177,7 +184,7 @@ test "renderDiagramToSvg end-to-end integration" {
     try std.testing.expect(std.mem.indexOf(u8, flow_svg, "Done") != null);
 
     // Unsupported diagram returns error
-    try std.testing.expectError(error.UnsupportedDiagramType, renderDiagramToSvg(std.testing.allocator, "stateDiagram-v2\n [*] --> Ready"));
+    try std.testing.expectError(error.UnsupportedDiagramType, renderDiagramToSvg(std.testing.allocator, "gantt\n title Schedule"));
 }
 
 test "owned drawing scenes replay exact flowchart and sequence SVG" {
@@ -246,6 +253,56 @@ test "class scenes measure compartments and point inheritance at the named paren
     try std.testing.expect(std.mem.indexOf(u8, rendered, "role=\"img\"><title>Class diagram</title><desc>") != null);
     try std.testing.expect(std.mem.indexOf(u8, rendered, "draws &amp; displays</text>") != null);
     try std.testing.expect(std.mem.indexOf(u8, rendered, "marker-end=\"url(#arrow)\"") != null);
+}
+
+test "state scenes preserve endpoints, self transitions and escaped names" {
+    const source =
+        \\stateDiagram-v2
+        \\ direction LR
+        \\ [*] --> Reading
+        \\ state "Reading <files>" as Reading
+        \\ Reading --> Reading : retry
+        \\ Reading --> [*] : done
+    ;
+    var storage: [2 * 1024 * 1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&storage);
+    var scene = try buildScene(.{ .allocator = fixed.allocator(), .source = source });
+    defer scene.deinit();
+    var start: ?drawing.Circle = null;
+    var end: ?drawing.Circle = null;
+    var dot: ?drawing.Circle = null;
+    var rect: ?drawing.Rect = null;
+    var paths: usize = 0;
+    for (scene.elements.items) |e| {
+        switch (e.shape) {
+            .circle => |circle| {
+                if (std.mem.endsWith(u8, e.class, "state-start")) start = circle;
+                if (std.mem.endsWith(u8, e.class, "state-end")) end = circle;
+                if (std.mem.endsWith(u8, e.class, "state-end-dot")) dot = circle;
+            },
+            .rect => |state| rect = state,
+            .path => |path| {
+                try std.testing.expectEqualStrings("arrow", path.marker_end.?);
+                paths += 1;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 3), paths);
+    try std.testing.expect(start != null and end != null and dot != null and rect != null);
+    try std.testing.expect(start.?.cx + start.?.r < rect.?.x);
+    try std.testing.expect(rect.?.x + rect.?.width < end.?.cx - end.?.r);
+    try std.testing.expectEqual(end.?.cx, dot.?.cx);
+    try std.testing.expectEqual(end.?.cy, dot.?.cy);
+    try std.testing.expect(dot.?.r < end.?.r);
+    try std.testing.expect(end.?.outlined and !dot.?.outlined and !start.?.outlined);
+    const a = std.testing.allocator;
+    const rendered = try renderDiagramToSvg(a, source);
+    defer a.free(rendered);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, "role=\"img\"><title>State diagram</title><desc>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, ">Reading &lt;files&gt;</text>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, ">retry</text>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, "zig-diagram-state-end\" fill=\"none\" stroke=\"currentColor\"") != null);
 }
 
 test "source-named primitive identities survive source reordering and label changes" {

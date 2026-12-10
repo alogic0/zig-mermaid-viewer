@@ -64,6 +64,12 @@ pub const FlowchartLayout = struct {
                 g.nodes.items[n_id].height = size.height;
                 continue;
             }
+            if (n.shape == .state_start or n.shape == .state_end) {
+                const diameter: f32 = if (n.shape == .state_start) 16 else 24;
+                g.nodes.items[n_id].width = diameter;
+                g.nodes.items[n_id].height = diameter;
+                continue;
+            }
             const text = try font.wrapText(allocator, n.label, options.max_label_width);
             defer allocator.free(text.lines);
             var node_w = @max(70.0, text.width + options.node_padding_x * 2.0);
@@ -423,6 +429,20 @@ pub const FlowchartLayout = struct {
             const top = y - h / 2.0;
 
             switch (pn.shape) {
+                .state_start => {
+                    try svg.circle(x, y, w / 2, "zig-diagram-arrow zig-diagram-state-start");
+                    continue;
+                },
+                .state_end => {
+                    const class = "zig-diagram-node-box zig-diagram-state-end";
+                    // Existing custom sinks can apply the outline from the class.
+                    if (@hasDecl(@TypeOf(svg.*), "circleOutline"))
+                        try svg.circleOutline(x, y, w / 2, class)
+                    else
+                        try svg.circle(x, y, w / 2, class);
+                    try svg.circle(x, y, w / 4, "zig-diagram-arrow zig-diagram-state-end-dot");
+                    continue;
+                },
                 .rectangle => {
                     try svg.rect(left, top, w, h, 2.0, 2.0, "zig-diagram-node-box");
                 },

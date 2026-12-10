@@ -20,7 +20,7 @@ pub const Key = struct {
 };
 
 pub const Rect = struct { x: f32, y: f32, width: f32, height: f32, rx: f32, ry: f32 };
-pub const Circle = struct { cx: f32, cy: f32, r: f32 };
+pub const Circle = struct { cx: f32, cy: f32, r: f32, outlined: bool = false };
 pub const Line = struct { x1: f32, y1: f32, x2: f32, y2: f32, dash: ?[]const u8 = null, marker_end: ?[]const u8 = null };
 pub const Path = struct { d: []const u8, marker_end: ?[]const u8 = null };
 pub const Text = struct { x: f32, y: f32, anchor: svg.TextAnchor, content: []const u8 };
@@ -59,7 +59,10 @@ pub const Scene = struct {
                 const e = self.elements.items[index];
                 switch (e.shape) {
                     .rect => |r| try writer.rect(r.x, r.y, r.width, r.height, r.rx, r.ry, e.class),
-                    .circle => |c| try writer.circle(c.cx, c.cy, c.r, e.class),
+                    .circle => |c| if (c.outlined)
+                        try writer.circleOutline(c.cx, c.cy, c.r, e.class)
+                    else
+                        try writer.circle(c.cx, c.cy, c.r, e.class),
                     .polygon => |points| try writer.polygon(points, e.class),
                     .line => |l| if (l.dash) |dash|
                         try writer.lineDotted(l.x1, l.y1, l.x2, l.y2, dash, e.class, l.marker_end)
@@ -145,6 +148,10 @@ pub const Builder = struct {
 
     pub fn circle(self: *Builder, cx: f32, cy: f32, r: f32, class: []const u8) !void {
         try self.append(class, .{ .circle = .{ .cx = cx, .cy = cy, .r = r } });
+    }
+
+    pub fn circleOutline(self: *Builder, cx: f32, cy: f32, r: f32, class: []const u8) !void {
+        try self.append(class, .{ .circle = .{ .cx = cx, .cy = cy, .r = r, .outlined = true } });
     }
 
     pub fn polygon(self: *Builder, points: []const [2]f32, class: []const u8) !void {

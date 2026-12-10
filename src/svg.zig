@@ -126,6 +126,10 @@ pub const SvgWriter = struct {
         try self.writer.writer.print("    <circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" class=\"{s}\" />\n", .{ cx, cy, r, class });
     }
 
+    pub fn circleOutline(self: *SvgWriter, cx: f32, cy: f32, r: f32, class: []const u8) !void {
+        try self.writer.writer.print("    <circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" class=\"{s}\" fill=\"none\" stroke=\"currentColor\" />\n", .{ cx, cy, r, class });
+    }
+
     pub fn polygon(
         self: *SvgWriter,
         points: []const [2]f32,

@@ -1,20 +1,12 @@
 //! Line-oriented Mermaid class diagrams with source-borrowed names and members.
 const std = @import("std");
 const graph = @import("flowchart_parser.zig");
+const syntax = @import("graph_syntax.zig");
 
 pub const ClassDiagram = graph.FlowchartDiagram;
-pub const Limits = struct { max_nodes: usize = 128, max_edges: usize = 256 };
-
-fn trim(text: []const u8) []const u8 {
-    return std.mem.trim(u8, text, " \t\r");
-}
-
-fn identifier(text: []const u8) []const u8 {
-    if (text.len == 0 or !(std.ascii.isAlphabetic(text[0]) or text[0] == '_')) return text[0..0];
-    var end: usize = 1;
-    while (end < text.len and (std.ascii.isAlphanumeric(text[end]) or text[end] == '_')) : (end += 1) {}
-    return text[0..end];
-}
+pub const Limits = syntax.Limits;
+const trim = syntax.trim;
+const identifier = syntax.identifier;
 
 fn classIndex(diagram: *ClassDiagram, allocator: std.mem.Allocator, name: []const u8, limits: Limits) !u32 {
     if (diagram.findNodeByName(name)) |index| return index;
@@ -66,8 +58,7 @@ const relationships = [_]Relationship{
 /// Parse a complete diagram atomically. Unsupported statements and malformed
 /// declarations reject the candidate so hosts can display the original fence.
 pub fn parse(allocator: std.mem.Allocator, source: []const u8, limits: Limits) !ClassDiagram {
-    if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidSyntax;
-    for (source) |c| if (c < 0x20 and c != '\n' and c != '\r' and c != '\t') return error.InvalidSyntax;
+    try syntax.validateText(source);
     var diagram = ClassDiagram.init();
     errdefer diagram.deinit(allocator);
     var lines = std.mem.splitScalar(u8, std.mem.trimStart(u8, source, " \t\r\n"), '\n');

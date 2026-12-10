@@ -28,6 +28,8 @@ pub const NodeShape = enum {
     parallelogram, // [/text/]
     trapezoid, // [/text\]
     asymmetric, // >text]
+    state_start,
+    state_end,
 };
 
 pub const LinkStroke = enum {
