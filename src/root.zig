@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.11.0";
+pub const version = "0.12.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -28,6 +28,8 @@ pub const class_parser = @import("class_parser.zig");
 pub const ClassDiagram = class_parser.ClassDiagram;
 pub const state_parser = @import("state_parser.zig");
 pub const StateDiagram = state_parser.StateDiagram;
+pub const er_parser = @import("er_parser.zig");
+pub const ErDiagram = er_parser.ErDiagram;
 
 pub const sugiyama_layering = @import("sugiyama_layering.zig");
 pub const LayeredGraph = sugiyama_layering.LayeredGraph;
@@ -52,14 +54,15 @@ pub fn renderDiagramToSvg(allocator: std.mem.Allocator, source: []const u8) Diag
     if (trimmed.len == 0) return error.EmptyDiagram;
 
     const is_state = std.mem.startsWith(u8, trimmed, "stateDiagram-v2");
-    if (is_state or std.mem.startsWith(u8, trimmed, "classDiagram")) {
+    const is_er = std.mem.startsWith(u8, trimmed, "erDiagram");
+    if (is_state or is_er or std.mem.startsWith(u8, trimmed, "classDiagram")) {
         var scene = buildScene(.{ .allocator = allocator, .source = source }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.EmptyDiagram => return error.EmptyDiagram,
             else => return error.InvalidSyntax,
         };
         defer scene.deinit();
-        return scene.renderSvgWithDescription(allocator, .{ .title = if (is_state) "State diagram" else "Class diagram", .text = source }) catch |err| switch (err) {
+        return scene.renderSvgWithDescription(allocator, .{ .title = if (is_state) "State diagram" else if (is_er) "Entity relationship diagram" else "Class diagram", .text = source }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.WriteFailed => return error.WriteFailed,
         };
@@ -118,6 +121,7 @@ pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const 
     if (source.len == 0) return error.EmptyDiagram;
     const is_class = std.mem.startsWith(u8, source, "classDiagram");
     const is_state = std.mem.startsWith(u8, source, "stateDiagram-v2");
+    const is_er = std.mem.startsWith(u8, source, "erDiagram");
     var sink = drawing.Builder.init(.{ .allocator = input.allocator, .limits = input.limits.drawing });
     errdefer sink.scene.deinit();
     if (std.mem.startsWith(u8, source, "sequenceDiagram")) {
@@ -127,12 +131,14 @@ pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const 
         var layout = try SequenceLayout.solve(input.allocator, &diagram, .{});
         defer layout.deinit(input.allocator);
         try layout.draw(.{ .allocator = input.allocator, .sink = &sink });
-    } else if (is_class or is_state or std.mem.startsWith(u8, source, "graph ") or std.mem.startsWith(u8, source, "flowchart ")) {
+    } else if (is_class or is_state or is_er or std.mem.startsWith(u8, source, "graph ") or std.mem.startsWith(u8, source, "flowchart ")) {
         const limits: @import("graph_syntax.zig").Limits = .{ .max_nodes = input.limits.max_nodes, .max_edges = input.limits.max_edges };
         var diagram = if (is_class)
             try class_parser.parse(input.allocator, source, limits)
         else if (is_state)
             try state_parser.parse(input.allocator, source, limits)
+        else if (is_er)
+            try er_parser.parse(input.allocator, source, limits)
         else
             try flowchart_parser.parse(input.allocator, source);
         defer diagram.deinit(input.allocator);
@@ -324,7 +330,8 @@ test "scene admission rejects empty unsupported and bounded inputs" {
     const a = std.testing.allocator;
     try std.testing.expectError(error.EmptyDiagram, buildScene(.{ .allocator = a, .source = " \n" }));
     try std.testing.expectError(error.EmptyDiagram, buildScene(.{ .allocator = a, .source = "graph TD\n" }));
-    try std.testing.expectError(error.UnsupportedDiagramType, buildScene(.{ .allocator = a, .source = "erDiagram" }));
+    try std.testing.expectError(error.UnsupportedDiagramType, buildScene(.{ .allocator = a, .source = "gantt" }));
+    try std.testing.expectError(error.EmptyDiagram, buildScene(.{ .allocator = a, .source = "erDiagram" }));
     try std.testing.expectError(error.EmptyDiagram, buildScene(.{ .allocator = a, .source = "classDiagram" }));
     const source = "graph TD\n A --> B";
     try std.testing.expectError(error.LimitExceeded, buildScene(.{ .allocator = a, .source = source, .limits = .{ .max_source_bytes = 1 } }));
@@ -515,4 +522,76 @@ test "sequence long labels notes and self messages fit their measured scene" {
     const replay = try scene.renderSvg(std.testing.allocator);
     defer std.testing.allocator.free(replay);
     try std.testing.expectEqualStrings(direct, replay);
+}
+
+test "ER scene cardinalities stay at their named entities after cycle breaking and long-edge routing" {
+    const a = std.testing.allocator;
+    const template =
+        \\erDiagram
+        \\ direction {s}
+        \\ A ||--o{{ B : owns
+        \\ B ||--o{{ C : stores
+        \\ C |o..|{{ A : "revisits & updates"
+        \\ A ||--o{{ B : audits
+        \\ C }}o..o| C : checks
+        \\ A {{ int id PK "key <A>" }}
+    ;
+    for ([_][]const u8{ "LR", "RL", "TB", "BT" }) |direction| {
+        const source = try std.fmt.allocPrint(a, template, .{direction});
+        defer a.free(source);
+        var scene = try buildScene(.{ .allocator = a, .source = source });
+        defer scene.deinit();
+        var boxes: [3]drawing.Rect = undefined;
+        for (scene.elements.items) |e| if (e.shape == .rect) {
+            boxes[e.key.entity.name[0] - 'A'] = e.shape.rect;
+        };
+        // Each optional circle is 15 px from its entity face. Reversed
+        // directions and inserted dummies must keep the source marker on C.
+        const optional_entity = [5]usize{ 1, 2, 2, 1, 2 };
+        var circles: [5]usize = @splat(0);
+        var bars: [5]usize = @splat(0);
+        var forks: [5]usize = @splat(0);
+        var labels: [5]usize = @splat(0);
+        var parallel_optional: [2]drawing.Circle = undefined;
+        for (scene.elements.items) |e| {
+            if (e.key.entity.kind != .flow_edge) continue;
+            const index = e.key.entity.index;
+            if (e.shape == .path) {
+                try std.testing.expect(e.shape.path.marker_end == null);
+                try std.testing.expectEqual(index == 2 or index == 4, std.mem.endsWith(u8, e.class, "edge-dotted"));
+            } else if (e.shape == .circle) {
+                const c = e.shape.circle;
+                const box = boxes[optional_entity[index]];
+                const dx = @max(@max(box.x - c.cx, c.cx - (box.x + box.width)), 0);
+                const dy = @max(@max(box.y - c.cy, c.cy - (box.y + box.height)), 0);
+                try std.testing.expectApproxEqAbs(@as(f32, 15), dx + dy, 0.01);
+                circles[index] += 1;
+                if (index == 0 or index == 3) parallel_optional[if (index == 0) @as(usize, 0) else 1] = c;
+            } else if (std.mem.endsWith(u8, e.class, "er-one")) {
+                bars[index] += 1;
+            } else if (std.mem.endsWith(u8, e.class, "er-many")) {
+                forks[index] += 1;
+            } else if (e.shape == .text) labels[index] += 1;
+        }
+        try std.testing.expectEqualSlices(usize, &.{ 1, 1, 1, 1, 2 }, &circles);
+        try std.testing.expectEqualSlices(usize, &.{ 2, 2, 2, 2, 1 }, &bars);
+        try std.testing.expectEqualSlices(usize, &.{ 2, 2, 2, 2, 2 }, &forks);
+        try std.testing.expectEqualSlices(usize, &.{ 1, 1, 1, 1, 1 }, &labels);
+        try std.testing.expect(@abs(parallel_optional[0].cx - parallel_optional[1].cx) + @abs(parallel_optional[0].cy - parallel_optional[1].cy) >= 16);
+        const rendered = try renderDiagramToSvg(a, source);
+        defer a.free(rendered);
+        try std.testing.expect(std.mem.indexOf(u8, rendered, "<title>Entity relationship diagram</title><desc>") != null);
+        try std.testing.expect(std.mem.indexOf(u8, rendered, ">revisits &amp; updates</text>") != null);
+        try std.testing.expect(std.mem.indexOf(u8, rendered, "&lt;A&gt;") != null);
+    }
+}
+
+test "ER drawing budgets and fixed-buffer example" {
+    const source = "erDiagram\nA { int id PK }\nA ||--o{ B : owns";
+    try std.testing.expectError(error.LimitExceeded, buildScene(.{ .allocator = std.testing.allocator, .source = source, .limits = .{ .drawing = .{ .max_elements = 4 } } }));
+    var storage: [2 * 1024 * 1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&storage);
+    var scene = try buildScene(.{ .allocator = fixed.allocator(), .source = source });
+    defer scene.deinit();
+    try std.testing.expect(scene.elements.items.len > 10);
 }

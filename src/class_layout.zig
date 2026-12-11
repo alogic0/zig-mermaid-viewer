@@ -19,14 +19,14 @@ pub fn draw(sink: anytype, node: anytype, name: []const u8, box: Box, font: Font
     const left = node.x - node.width / 2;
     const top = node.y - node.height / 2;
     try sink.rect(left, top, node.width, node.height, 0, 0, "zig-diagram-node-box");
-    try sink.textSingleLine(node.x, top + padding_y + font.baselineOffset(), .middle, "zig-diagram-label zig-diagram-class-name", name);
+    try sink.textSingleLine(node.x, top + padding_y + font.baselineOffset(), .middle, if (box.kind == .entity) "zig-diagram-label zig-diagram-er-name" else "zig-diagram-label zig-diagram-class-name", name);
     var row_top = top + 2 * padding_y + font.lineHeight();
     for ([_][]const []const u8{ box.attributes.items, box.methods.items }) |members| {
         if (members.len == 0) continue;
-        try sink.line(left, row_top, left + node.width, row_top, "zig-diagram-edge-line zig-diagram-class-divider", null);
+        try sink.line(left, row_top, left + node.width, row_top, if (box.kind == .entity) "zig-diagram-edge-line zig-diagram-er-divider" else "zig-diagram-edge-line zig-diagram-class-divider", null);
         row_top += padding_y;
         for (members) |member| {
-            try sink.textSingleLine(left + padding_x, row_top + font.baselineOffset(), .start, "zig-diagram-label zig-diagram-class-member", member);
+            try sink.textSingleLine(left + padding_x, row_top + font.baselineOffset(), .start, if (box.kind == .entity) "zig-diagram-label zig-diagram-er-attribute" else "zig-diagram-label zig-diagram-class-member", member);
             row_top += font.lineHeight();
         }
         row_top += padding_y;

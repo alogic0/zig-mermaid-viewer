@@ -46,12 +46,16 @@ pub const ArrowHead = enum {
     inheritance,
 };
 
+pub const Cardinality = enum { one, zero_or_one, one_or_more, zero_or_more };
+pub const EndpointCardinalities = struct { from: Cardinality, to: Cardinality };
+
 pub const Link = struct {
     from: u32,
     to: u32,
     stroke: LinkStroke,
     head: ArrowHead,
     text: []const u8,
+    cardinality: ?EndpointCardinalities = null,
 };
 
 pub const Node = struct {
@@ -70,6 +74,7 @@ pub const Subgraph = struct {
 
 /// Class diagrams reuse the graph solver and retain two measured compartments.
 pub const ClassBox = struct {
+    kind: enum { class, entity } = .class,
     attributes: std.ArrayList([]const u8) = .empty,
     methods: std.ArrayList([]const u8) = .empty,
 };

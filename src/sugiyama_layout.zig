@@ -8,6 +8,7 @@ const crossing_mod = @import("sugiyama_crossing.zig");
 const font_mod = @import("font_metrics.zig");
 const svg_mod = @import("svg.zig");
 const class_layout = @import("class_layout.zig");
+const er_layout = @import("er_layout.zig");
 
 pub const LayoutOptions = struct {
     font_size: f32 = 14.0,
@@ -50,6 +51,7 @@ pub const FlowchartLayout = struct {
         }
         if (diagram.nodes.items.len > std.math.maxInt(u16)) return error.LimitExceeded;
         if (diagram.class_boxes.items.len != 0 and diagram.class_boxes.items.len != diagram.nodes.items.len) return error.InvalidDiagram;
+        const is_horizontal = (diagram.direction == .left_to_right or diagram.direction == .right_to_left);
         const font = font_mod.Font.init(options.font_size);
 
         var g = graph_mod.DirectedGraph.init();
@@ -59,7 +61,25 @@ pub const FlowchartLayout = struct {
         for (diagram.nodes.items, 0..) |n, index| {
             const n_id = try g.addNode(allocator, n.id_name);
             if (diagram.class_boxes.items.len != 0) {
-                const size = class_layout.measure(font, n.id_name, diagram.class_boxes.items[index], options.node_padding_x, options.node_padding_y);
+                const box = diagram.class_boxes.items[index];
+                var size = class_layout.measure(font, n.id_name, box, options.node_padding_x, options.node_padding_y);
+                if (box.kind == .entity) {
+                    var degree: usize = 0;
+                    var loops: usize = 0;
+                    for (diagram.links.items) |link| {
+                        if (link.from == index and link.to == index) {
+                            loops += 1;
+                            if (is_horizontal) size.width = @max(size.width, font.stringWidth(link.text) + 16);
+                        } else if (link.from == index or link.to == index) degree += 1;
+                    }
+                    if (is_horizontal) {
+                        size.height = @max(size.height, er_layout.portSpan(degree));
+                        size.width = @max(size.width, er_layout.portSpan(2 * loops));
+                    } else {
+                        size.width = @max(size.width, er_layout.portSpan(degree));
+                        size.height = @max(size.height, er_layout.portSpan(2 * loops));
+                    }
+                }
                 g.nodes.items[n_id].width = size.width;
                 g.nodes.items[n_id].height = size.height;
                 continue;
@@ -106,7 +126,7 @@ pub const FlowchartLayout = struct {
                 for (diagram.links.items) |other| if (other.from == lnk.from and other.to == lnk.to) {
                     count += 1;
                 };
-                route_padding = @max(route_padding, @as(f32, @floatFromInt(count)) * options.self_loop_spacing + font.stringWidth(lnk.text) / 2.0);
+                route_padding = @max(route_padding, @as(f32, @floatFromInt(count)) * options.self_loop_spacing + (if (lnk.cardinality != null) font.stringWidth(lnk.text) + 8 else font.stringWidth(lnk.text) / 2.0));
                 continue;
             }
             const id = try g.addEdge(allocator, lnk.from, lnk.to, "");
@@ -126,14 +146,13 @@ pub const FlowchartLayout = struct {
         try crossing_mod.minimizeCrossings(allocator, &layered, options.crossing_iterations);
 
         // 6. Coordinate Assignment
-        const is_horizontal = (diagram.direction == .left_to_right or diagram.direction == .right_to_left);
         var layer_spacing = options.layer_spacing;
-        if (is_horizontal) {
-            for (diagram.links.items) |link| {
-                if (link.from != link.to and link.text.len > 0) {
-                    layer_spacing = @max(layer_spacing, font.stringWidth(link.text) + 16.0);
-                }
-            }
+        for (diagram.links.items) |link| {
+            if (link.from == link.to) continue;
+            const clearance: f32 = if (link.cardinality != null) 2 * er_layout.stem else 0;
+            if (is_horizontal and link.text.len != 0) {
+                layer_spacing = @max(layer_spacing, font.stringWidth(link.text) + clearance + 16);
+            } else if (link.cardinality != null) layer_spacing = @max(layer_spacing, clearance + 30);
         }
 
         // Step 6a: Assign layer-dependent coordinates (Y for TD, X for LR)
@@ -340,6 +359,23 @@ pub const FlowchartLayout = struct {
                     .none, .inheritance => null,
                 };
             }
+            if (link.cardinality) |cards| {
+                const outward: er_layout.Point = if (is_horizontal) .{ .x = sign, .y = 0 } else .{ .x = 0, .y = sign };
+                if (!u.is_dummy) {
+                    const shift = er_layout.portOffset(self.graph, e, true, is_horizontal);
+                    const at: er_layout.Point = .{ .x = x1 + (if (is_horizontal) 0 else shift), .y = y1 + (if (is_horizontal) shift else 0) };
+                    const end = try er_layout.endpoint(svg, at, outward, if (reversed) cards.to else cards.from);
+                    x1 = end.x;
+                    y1 = end.y;
+                }
+                if (!v.is_dummy) {
+                    const shift = er_layout.portOffset(self.graph, e, false, is_horizontal);
+                    const at: er_layout.Point = .{ .x = x2 + (if (is_horizontal) 0 else shift), .y = y2 + (if (is_horizontal) shift else 0) };
+                    const end = try er_layout.endpoint(svg, at, .{ .x = -outward.x, .y = -outward.y }, if (reversed) cards.from else cards.to);
+                    x2 = end.x;
+                    y2 = end.y;
+                }
+            }
             if (reversed) {
                 std.mem.swap(f32, &x1, &x2);
                 std.mem.swap(f32, &y1, &y2);
@@ -389,10 +425,23 @@ pub const FlowchartLayout = struct {
             };
             const extent = @as(f32, @floatFromInt(ordinal + 1)) * self.options.self_loop_spacing;
             var bytes: [512]u8 = undefined;
-            const d = if (is_horizontal)
-                try std.fmt.bufPrint(&bytes, "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}", .{ node.x - node.width / 4, node.y + node.height / 2, node.x - node.width / 4, node.y + node.height / 2 + extent, node.x + node.width / 4, node.y + node.height / 2 + extent, node.x + node.width / 4, node.y + node.height / 2 })
-            else
-                try std.fmt.bufPrint(&bytes, "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}", .{ node.x + node.width / 2, node.y - node.height / 4, node.x + node.width / 2 + extent, node.y - node.height / 4, node.x + node.width / 2 + extent, node.y + node.height / 4, node.x + node.width / 2, node.y + node.height / 4 });
+            const outward: er_layout.Point = if (is_horizontal) .{ .x = 0, .y = 1 } else .{ .x = 1, .y = 0 };
+            var a: er_layout.Point = if (is_horizontal) .{ .x = node.x - node.width / 4, .y = node.y + node.height / 2 } else .{ .x = node.x + node.width / 2, .y = node.y - node.height / 4 };
+            var b: er_layout.Point = if (is_horizontal) .{ .x = node.x + node.width / 4, .y = a.y } else .{ .x = a.x, .y = node.y + node.height / 4 };
+            if (link.cardinality) |cards| {
+                const spread = er_layout.portSpan(ordinal) - 8;
+                if (is_horizontal) {
+                    a.x = node.x - spread;
+                    b.x = node.x + spread;
+                } else {
+                    a.y = node.y - spread;
+                    b.y = node.y + spread;
+                }
+                a = try er_layout.endpoint(svg, a, outward, cards.from);
+                b = try er_layout.endpoint(svg, b, outward, cards.to);
+            }
+            const reach = extent - (if (link.cardinality != null) er_layout.stem else 0);
+            const d = try std.fmt.bufPrint(&bytes, "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}", .{ a.x, a.y, a.x + outward.x * reach, a.y + outward.y * reach, b.x + outward.x * reach, b.y + outward.y * reach, b.x, b.y });
             const marker: ?[]const u8 = switch (link.head) {
                 .arrow => "arrow",
                 .circle => "circle",
@@ -405,7 +454,12 @@ pub const FlowchartLayout = struct {
                 .thick => "zig-diagram-edge-line zig-diagram-edge-thick",
             };
             try svg.path(d, class, marker);
-            if (link.text.len > 0) try svg.textSingleLine(node.x + (if (is_horizontal) @as(f32, 0) else node.width / 2 + extent * 0.75), node.y + (if (is_horizontal) node.height / 2 + extent * 0.75 else @as(f32, -4)), .middle, "zig-diagram-edge-label", link.text);
+            if (link.text.len > 0) {
+                const align_start = link.cardinality != null and !is_horizontal;
+                const x = node.x + (if (is_horizontal) @as(f32, 0) else node.width / 2 + extent * 0.75);
+                const y = node.y + (if (is_horizontal) node.height / 2 + extent * 0.75 else @as(f32, -4));
+                try svg.textSingleLine(x + (if (align_start) @as(f32, 6) else 0), y, if (align_start) .start else .middle, "zig-diagram-edge-label", link.text);
+            }
         }
         try svg.endGroup();
 

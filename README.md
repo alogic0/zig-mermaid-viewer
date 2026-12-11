@@ -1,6 +1,6 @@
 # Zig Mermaid Viewer
 
-A pure Zig library for rendering Mermaid flowcharts, sequence diagrams, class diagrams, and state diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
+A pure Zig library for rendering Mermaid flowcharts, sequence diagrams, class diagrams, state diagrams, and entity relationship diagrams to SVG in native and WebAssembly applications. It supports a subset of each diagram’s syntax. Parsing, text measurement, and layout run offline.
 
 ## Build and test
 
@@ -56,7 +56,7 @@ Applications can also import individual modules from the package.
 | **`zig-font-metrics`** | [`src/font_metrics.zig`](src/font_metrics.zig), [`src/font_metrics_data.zig`](src/font_metrics_data.zig) | `font_metrics` | Headless text width measurement and multi-line wrapping with TrueType build generator ([`tools/gen_diagram_font_metrics.zig`](tools/gen_diagram_font_metrics.zig)) |
 | **`zig-svg`** | [`src/svg.zig`](src/svg.zig) | `svg` | Deterministic, type-safe SVG element and attribute generator with semantic CSS classes |
 | Drawing scenes | [`src/drawing.zig`](src/drawing.zig) | `drawing` | Owned shapes, labels, and ordered commands for custom drawing backends |
-| **`zig-mermaid-parser`** | [Flowchart](src/flowchart_parser.zig), [sequence](src/sequence_parser.zig), [class](src/class_parser.zig), [state](src/state_parser.zig) | `flowchart_parser`, `sequence_parser`, `class_parser`, `state_parser` | Zero-dependency parsers for the supported diagram types |
+| **`zig-mermaid-parser`** | [Flowchart](src/flowchart_parser.zig), [sequence](src/sequence_parser.zig), [class](src/class_parser.zig), [state](src/state_parser.zig), [ER](src/er_parser.zig) | `flowchart_parser`, `sequence_parser`, `class_parser`, `state_parser`, `er_parser` | Zero-dependency parsers for the supported diagram types |
 | **`zig-graph-layout`** | [`src/sequence_layout.zig`](src/sequence_layout.zig), [`src/sugiyama_layout.zig`](src/sugiyama_layout.zig) | `sequence_layout`, `sugiyama_layout` | 1D linear timeline solver and 5-stage Sugiyama layered layout engine (layering, crossing, coordinate assignment) |
 | **`zig-mermaid`** | [`src/root.zig`](src/root.zig) | `mermaid`, `mermaid_viewer` | Unified facade offering high-level `renderDiagramToSvg(allocator, source)` |
 
@@ -155,6 +155,55 @@ Composite and concurrent states, choice/fork/join nodes, notes, and style
 directives reject the entire diagram so a host can show the source. The
 standalone SVG includes a title and an escaped source description.
 [Mermaid state diagram syntax](https://mermaid.js.org/syntax/stateDiagram.html)
+
+## Entity relationship diagrams
+
+```mermaid
+erDiagram
+  direction LR
+  ACCOUNT ||--o{ INVOICE : receives
+  INVOICE }|..o| "Billing contact" : "sent to"
+  ACCOUNT {
+    int id PK
+    string(80) email UK "preferred contact"
+  }
+  INVOICE {
+    int accountId FK
+    date? paidOn
+  }
+```
+
+Declare an entity on its own, in an attribute block, or at either end of a
+relationship. Unquoted entity names may contain ASCII letters, digits,
+underscores and hyphens, and start with a letter or underscore. Double quotes
+accept spaces and Unicode text. A relationship takes a single-word label or a
+quoted label after the colon. Each attribute row has a type and a name, and may
+include comma-separated `PK`, `FK`, and `UK` keys and a quoted comment.
+Types accept brackets, parentheses, and an optional trailing `?`. An attribute
+name may start with `*` for a primary key.
+
+| Left marker | Right marker | Instances |
+| --- | --- | --- |
+| `\|\|` | `\|\|` | Exactly one |
+| `\|o` | `o\|` | Zero or one |
+| `}\|` | `\|{` | One or more |
+| `}o` | `o{` | Zero or more |
+
+The glyph nearest each entity gives its maximum cardinality. A fork represents
+many and a bar represents one. The next glyph gives its minimum, with a circle
+for zero and a bar for one. Identifying relationships (`--`) use solid paths.
+Non-identifying relationships (`..`) use the existing dashed edge class.
+Parallel relationships attach at separate points. Each relationship counts
+once toward the edge budget, including recursive relationships.
+
+Use the same 14px Arial or Liberation Sans font stack for `.zig-diagram-er-name`
+and `.zig-diagram-er-attribute` as for class compartments. The ER glyphs use
+the existing edge and box paint classes. The host can namespace the standard
+SVG definitions as for the other diagram types.
+
+Direction and whole-line comments follow the graph syntax. Styling directives,
+bracketed entity aliases and textual cardinality aliases reject the complete
+diagram so the host can show its source. [Mermaid ER syntax](https://mermaid.js.org/syntax/entityRelationshipDiagram.html)
 
 ## Layout bounds and wrapping
 

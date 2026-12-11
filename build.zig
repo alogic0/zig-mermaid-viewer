@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const release_version = "0.11.0";
+const release_version = "0.12.0";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -46,6 +46,11 @@ pub fn build(b: *std.Build) void {
     });
     _ = b.addModule("class_parser", .{
         .root_source_file = b.path("src/class_parser.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    _ = b.addModule("er_parser", .{
+        .root_source_file = b.path("src/er_parser.zig"),
         .target = target,
         .optimize = optimize,
     });

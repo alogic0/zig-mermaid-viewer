@@ -15,6 +15,7 @@ The modular libraries specified in `PLAN.md` are implemented as internal modules
   - `src/sequence_parser.zig`: Sequence diagram syntax parser, participants, messages, activations, notes — exported as module `sequence_parser`.
   - `src/class_parser.zig`: Class declarations, members, associations and inheritance — exported as module `class_parser`.
   - `src/state_parser.zig`: Flat states, labels, start/end nodes and transitions — exported as module `state_parser`.
+  - `src/er_parser.zig`: Entity attributes, keys and crow's-foot relationships — exported as module `er_parser`.
 - **zig-graph-layout**:
   - `src/sequence_layout.zig`: 1D linear timeline solver for sequence diagrams — exported as module `sequence_layout`.
   - `src/sugiyama_layering.zig`: Longest path rank assignment & dummy node insertion.
