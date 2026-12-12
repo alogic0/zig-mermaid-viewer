@@ -224,6 +224,40 @@ quality. The regression workload includes long prose, cycles, self-links,
 parallel links, multi-rank transitions and a 72-node graph inside a 2 MiB fixed
 allocation budget; it is not a universal memory or throughput guarantee.
 
+## Aligning a left-to-right flowchart
+
+For a diagram that needs specific rows, give each node a center in pixels.
+Each long link also needs a bend for every intermediate column. Ranks start
+at zero. A positive `dx` moves a bend right from its column center.
+
+```zig
+var scene = try mermaid.buildScene(.{
+    .allocator = allocator,
+    .source = "flowchart LR\n A --> B\n B --> C\n A -.-> C",
+    .flowchart_hints = .{
+        .rows = &.{
+            .{ .id = "A", .y = 85 },
+            .{ .id = "B", .y = 45 },
+            .{ .id = "C", .y = 85 },
+        },
+        .bends = &.{.{ .from = "A", .to = "C", .rank = 1, .y = 135, .dx = 10 }},
+    },
+});
+defer scene.deinit();
+```
+
+Hints apply only to acyclic LR flowcharts without subgraphs, self-links or
+parallel links. After editing a chart, stale IDs, missing or duplicate entries,
+overlapping rows or bends outside their column leave automatic placement
+intact. Centers must be finite, allow room above for the node and labels,
+and stay within one million pixels. Within a column, leave at least four
+pixels between shapes and bend points. Check the final routes visually,
+as authored rows can still introduce crossings.
+
+To detect fallback, call `try layout.applyHints(allocator, hints)` on a
+freshly solved `FlowchartLayout`. It returns false without changing the
+layout when a hint cannot be used. Allocation failures propagate as errors.
+
 ## Maintaining generated files
 
 The checked-in text metrics come from Liberation Sans Regular. To regenerate

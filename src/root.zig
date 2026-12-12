@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.12.0";
+pub const version = "0.13.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -39,6 +39,7 @@ pub const minimizeCrossings = sugiyama_crossing.minimizeCrossings;
 
 pub const sugiyama_layout = @import("sugiyama_layout.zig");
 pub const FlowchartLayout = sugiyama_layout.FlowchartLayout;
+pub const FlowchartHints = sugiyama_layout.FlowchartHints;
 
 pub const DiagramError = error{
     EmptyDiagram,
@@ -115,7 +116,12 @@ pub const SceneLimits = struct {
 
 /// Build an owned scene. Use a bounded allocator to also cap parsing/layout
 /// scratch and arena growth. Errors release the candidate without publishing it.
-pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const u8, limits: SceneLimits = .{} }) !Scene {
+pub fn buildScene(input: struct {
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    limits: SceneLimits = .{},
+    flowchart_hints: ?FlowchartHints = null,
+}) !Scene {
     if (input.source.len > input.limits.max_source_bytes) return error.LimitExceeded;
     const source = std.mem.trimStart(u8, input.source, " \t\r\n");
     if (source.len == 0) return error.EmptyDiagram;
@@ -146,6 +152,9 @@ pub fn buildScene(input: struct { allocator: std.mem.Allocator, source: []const 
         if (diagram.nodes.items.len > input.limits.max_nodes or diagram.links.items.len > input.limits.max_edges) return error.LimitExceeded;
         var layout = try FlowchartLayout.solve(input.allocator, &diagram, .{});
         defer layout.deinit(input.allocator);
+        if (!is_class and !is_state and !is_er) {
+            if (input.flowchart_hints) |hints| _ = try layout.applyHints(input.allocator, hints);
+        }
         try layout.draw(.{ .allocator = input.allocator, .sink = &sink });
     } else return error.UnsupportedDiagramType;
     return sink.scene;
@@ -594,4 +603,20 @@ test "ER drawing budgets and fixed-buffer example" {
     var scene = try buildScene(.{ .allocator = fixed.allocator(), .source = source });
     defer scene.deinit();
     try std.testing.expect(scene.elements.items.len > 10);
+}
+
+test "scene hints fall back together after an edit" {
+    const a = std.testing.allocator;
+    const hints: FlowchartHints = .{ .rows = &.{ .{ .id = "A", .y = 55 }, .{ .id = "B", .y = 225 } } };
+    var scene = try buildScene(.{ .allocator = a, .source = "graph LR\n A --> B", .flowchart_hints = hints });
+    defer scene.deinit();
+    try std.testing.expect(scene.height > 225);
+    const edited = "graph LR\n A --> B\n A --> C";
+    var fallback = try buildScene(.{ .allocator = a, .source = edited, .flowchart_hints = hints });
+    defer fallback.deinit();
+    const actual = try fallback.renderSvg(a);
+    defer a.free(actual);
+    const expected = try renderDiagramToSvg(a, edited);
+    defer a.free(expected);
+    try std.testing.expectEqualStrings(expected, actual);
 }

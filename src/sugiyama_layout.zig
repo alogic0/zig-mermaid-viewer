@@ -26,6 +26,15 @@ pub const LayoutOptions = struct {
     self_loop_spacing: f32 = 48.0,
 };
 
+/// A complete set of centers in diagram pixels for a left-to-right flowchart.
+/// A long edge has one bend per intermediate rank, counting from rank zero.
+pub const FlowchartHints = struct {
+    pub const Row = struct { id: []const u8, y: f32 };
+    pub const Bend = struct { from: []const u8, to: []const u8, rank: u16, y: f32, dx: f32 = 0 };
+    rows: []const Row,
+    bends: []const Bend = &.{},
+};
+
 pub const FlowchartLayout = struct {
     diagram: *const parser.FlowchartDiagram,
     options: LayoutOptions,
@@ -251,6 +260,75 @@ pub const FlowchartLayout = struct {
         self.layered.deinit(allocator);
         self.graph.deinit(allocator);
         allocator.free(self.link_indices);
+    }
+
+    /// Apply all positions together or return false with the layout unchanged.
+    /// No caller-provided strings or scratch allocations are retained.
+    pub fn applyHints(self: *FlowchartLayout, allocator: std.mem.Allocator, hints: FlowchartHints) !bool {
+        const nodes = self.graph.nodes.items;
+        const real = self.diagram.nodes.items;
+        const links = self.diagram.links.items;
+        if (self.diagram.direction != .left_to_right or self.diagram.subgraphs.items.len != 0 or
+            self.diagram.class_boxes.items.len != 0 or real.len == 0 or real.len > nodes.len or
+            hints.rows.len != real.len or hints.bends.len != nodes.len - real.len) return false;
+        for (links, 0..) |link, i| {
+            if (link.from == link.to or self.graph.edges.items[i].reversed) return false;
+            // Parallel lanes have extra offsets and cannot share one bend key.
+            for (links[0..i]) |prior| {
+                if (prior.from == link.from and prior.to == link.to) return false;
+            }
+        }
+
+        const Position = struct { x: f32, y: f32 };
+        const positions = try allocator.alloc(?Position, nodes.len);
+        defer allocator.free(positions);
+        @memset(positions, null);
+        for (hints.rows) |row| {
+            const id = self.diagram.findNodeByName(row.id) orelse return false;
+            if (positions[id] != null) return false;
+            positions[id] = .{ .x = nodes[id].x, .y = row.y };
+        }
+        for (hints.bends) |bend| {
+            const from = self.diagram.findNodeByName(bend.from) orelse return false;
+            const to = self.diagram.findNodeByName(bend.to) orelse return false;
+            if (bend.rank >= self.layered.layers.len or !std.math.isFinite(bend.dx)) return false;
+            const layer = self.layered.layers[bend.rank].items;
+            const id = for (layer) |id| {
+                const original = nodes[id].orig_edge orelse continue;
+                const link = links[self.link_indices[original]];
+                if (link.from == from and link.to == to) break id;
+            } else return false;
+            if (positions[id] != null) return false;
+            // Stay inside the column so bends cannot consume the adjacent label gaps.
+            // Use the solved column center, even when applying a second set of hints.
+            var widest = nodes[id];
+            for (layer) |peer| {
+                if (nodes[peer].width > widest.width) widest = nodes[peer];
+            }
+            if (widest.is_dummy or @abs(bend.dx) > widest.width / 2) return false;
+            positions[id] = .{ .x = widest.x + bend.dx, .y = bend.y };
+        }
+        var bottom: f32 = 0;
+        for (self.layered.layers) |layer| {
+            for (layer.items, 0..) |id, i| {
+                const y = (positions[id] orelse return false).y;
+                const half = nodes[id].height / 2;
+                if (!std.math.isFinite(y) or y < @max(half, self.options.font_size + 4) or
+                    y > 1_000_000) return false;
+                for (layer.items[0..i]) |peer| {
+                    if (@abs(y - positions[peer].?.y) < half + nodes[peer].height / 2 + 4) return false;
+                }
+                bottom = @max(bottom, y + half);
+            }
+        }
+        const height = @max(120, bottom + self.options.margin_y);
+        if (!std.math.isFinite(height)) return false;
+        for (nodes, positions) |*node, pos| {
+            node.x = pos.?.x;
+            node.y = pos.?.y;
+        }
+        self.total_height = height;
+        return true;
     }
 
     pub fn renderSvg(self: *const FlowchartLayout, allocator: std.mem.Allocator) ![]u8 {
@@ -674,4 +752,67 @@ test "flowchart layout handles LR horizontal orientation with subgraphs" {
     try std.testing.expect(std.mem.indexOf(u8, svg_out, "Run Tests") != null);
     try std.testing.expect(std.mem.indexOf(u8, svg_out, "Deploy Prod") != null);
     try std.testing.expect(std.mem.indexOf(u8, svg_out, "zig-diagram-subgraph-box") != null);
+}
+
+test "complete LR hints position long-edge bends once and stale hints preserve geometry" {
+    const a = std.testing.allocator;
+    var diagram = try parser.parse(a, "flowchart LR\n A --> B\n B --> C\n A -->|alternate| C");
+    defer diagram.deinit(a);
+    var layout = try FlowchartLayout.solve(a, &diagram, .{});
+    defer layout.deinit(a);
+    const rows = [_]FlowchartHints.Row{
+        .{ .id = "B", .y = 60 }, .{ .id = "C", .y = 100 }, .{ .id = "A", .y = 70 },
+    };
+    const bend: FlowchartHints.Bend = .{ .from = "A", .to = "C", .rank = 1, .y = 180, .dx = 12 };
+    const hints: FlowchartHints = .{ .rows = &rows, .bends = &.{bend} };
+    try std.testing.expectError(error.OutOfMemory, layout.applyHints(std.testing.failing_allocator, hints));
+    const automatic = try layout.renderSvg(a);
+    defer a.free(automatic);
+    for ([_]FlowchartHints{
+        .{ .rows = &rows },
+        .{ .rows = &.{ rows[0], rows[0], rows[2] }, .bends = hints.bends },
+        .{ .rows = &.{ rows[0], rows[1], .{ .id = "new", .y = 70 } }, .bends = hints.bends },
+        .{ .rows = &.{ rows[0], rows[1], .{ .id = "A", .y = 1 } }, .bends = hints.bends },
+        .{ .rows = &.{ rows[0], rows[1], .{ .id = "A", .y = std.math.nan(f32) } }, .bends = hints.bends },
+    }) |stale| try std.testing.expect(!try layout.applyHints(a, stale));
+    for ([_]FlowchartHints.Bend{
+        .{ .from = "A", .to = "C", .rank = 2, .y = 180 },
+        .{ .from = "C", .to = "A", .rank = 1, .y = 180 },
+        .{ .from = "A", .to = "C", .rank = 1, .y = 66 },
+        .{ .from = "A", .to = "C", .rank = 1, .y = 180, .dx = std.math.inf(f32) },
+        .{ .from = "A", .to = "C", .rank = 1, .y = 180, .dx = -500 },
+    }) |bad| try std.testing.expect(!try layout.applyHints(a, .{ .rows = &rows, .bends = &.{bad} }));
+    const unchanged = try layout.renderSvg(a);
+    defer a.free(unchanged);
+    try std.testing.expectEqualStrings(automatic, unchanged);
+    for (0..2) |_| {
+        try std.testing.expect(try layout.applyHints(a, hints));
+        const nodes = layout.graph.nodes.items;
+        try std.testing.expectEqual(@as(f32, 70), nodes[0].y);
+        try std.testing.expect(nodes[3].is_dummy);
+        try std.testing.expectEqual(nodes[1].x + 12, nodes[3].x);
+        try std.testing.expectEqual(@as(f32, 180), nodes[3].y);
+        try std.testing.expectEqual(@as(f32, 216), layout.total_height);
+    }
+    const changed = try layout.renderSvg(a);
+    defer a.free(changed);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, changed, ">alternate</text>"));
+    try std.testing.expect(!std.mem.eql(u8, automatic, changed));
+}
+
+test "unsupported graphs keep the automatic solution" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{
+        "graph TD\n A --> B",
+        "graph LR\n A --> B\n A --> A",
+        "graph LR\n A --> B\n A --> B",
+        "graph LR\n A --> B\n B --> A",
+        "graph LR\n subgraph group\n A --> B\n end",
+    }) |source| {
+        var diagram = try parser.parse(a, source);
+        defer diagram.deinit(a);
+        var layout = try FlowchartLayout.solve(a, &diagram, .{});
+        defer layout.deinit(a);
+        try std.testing.expect(!try layout.applyHints(a, .{ .rows = &.{ .{ .id = "A", .y = 120 }, .{ .id = "B", .y = 90 } } }));
+    }
 }
