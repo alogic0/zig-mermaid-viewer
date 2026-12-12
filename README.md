@@ -233,7 +233,7 @@ at zero. A positive `dx` moves a bend right from its column center.
 ```zig
 var scene = try mermaid.buildScene(.{
     .allocator = allocator,
-    .source = "flowchart LR\n A --> B\n B --> C\n A -.-> C",
+    .source = "flowchart LR\n A[Draft] --> B[Review]\n B --> C[Publish]\n A -.-> C",
     .flowchart_hints = .{
         .rows = &.{
             .{ .id = "A", .y = 85 },
@@ -257,6 +257,36 @@ as authored rows can still introduce crossings.
 To detect fallback, call `try layout.applyHints(allocator, hints)` on a
 freshly solved `FlowchartLayout`. It returns false without changing the
 layout when a hint cannot be used. Allocation failures propagate as errors.
+
+## Exporting a standalone SVG
+
+For a file that opens directly in a browser, export any scene with a
+visible heading and optional caption and legend. This example uses the
+flowchart above.
+
+```zig
+const bytes = try scene.renderStandaloneSvg(allocator, .{
+    .title = "Publication workflow",
+    .caption = "Review is optional for drafts shared internally.",
+    .description = "A draft may go straight to publication or pass through review.",
+    .legend = &.{
+        .{ .stroke = .solid, .label = "Standard" },
+        .{ .stroke = .dotted, .label = "Optional shortcut" },
+    },
+});
+defer allocator.free(bytes);
+```
+
+The SVG has an image role and an accessible title. Its description includes
+the caption, supplied description and legend meanings. Use a nonempty title
+and one nonempty label per selected stroke (`.solid`, `.dotted`, `.thick`).
+The caller chooses which strokes to explain. Only the description can span
+multiple lines. The export borrows the text during the call, escapes it,
+and expands the canvas to fit the measured header and legend.
+
+Standalone files include fixed CSS and use the default 14px scene font.
+For hosts that supply styles or restrict SVG elements, use `scene.renderSvg`
+or `scene.renderSvgWithDescription` to omit the stylesheet and header.
 
 ## Maintaining generated files
 

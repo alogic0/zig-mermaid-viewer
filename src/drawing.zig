@@ -1,6 +1,8 @@
 //! Owned, bounded drawing commands shared by SVG export and interactive hosts.
 const std = @import("std");
 const svg = @import("svg.zig");
+const standalone = @import("standalone_svg.zig");
+pub const ExportOptions = standalone.Options;
 
 pub const Limits = struct {
     max_elements: usize = 2048,
@@ -52,6 +54,23 @@ pub const Scene = struct {
         errdefer writer.deinit();
         try writer.startSvgWithDescription(self.width, self.height, description);
         try writer.writeStandardDefs();
+        try self.replay(&writer);
+        try writer.endSvg();
+        return writer.toOwnedSlice();
+    }
+
+    /// Self-contained SVG for files and images. Header text is borrowed only
+    /// during export. Plain renderSvg keeps host styling and geometry unchanged.
+    pub fn renderStandaloneSvg(self: *const Scene, allocator: std.mem.Allocator, options: ExportOptions) ![]u8 {
+        var writer = svg.SvgWriter.init(allocator);
+        errdefer writer.deinit();
+        try standalone.begin(allocator, &writer, self.width, self.height, options);
+        try self.replay(&writer);
+        try standalone.end(&writer);
+        return writer.toOwnedSlice();
+    }
+
+    fn replay(self: *const Scene, writer: *svg.SvgWriter) !void {
         for (self.commands.items) |command| switch (command) {
             .start_group => |class| try writer.startGroup(class),
             .end_group => try writer.endGroup(),
@@ -73,8 +92,6 @@ pub const Scene = struct {
                 }
             },
         };
-        try writer.endSvg();
-        return writer.toOwnedSlice();
     }
 };
 

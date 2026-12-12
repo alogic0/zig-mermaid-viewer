@@ -3,13 +3,14 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.13.0";
+pub const version = "0.14.0";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
 
 pub const drawing = @import("drawing.zig");
 pub const Scene = drawing.Scene;
+pub const ExportOptions = drawing.ExportOptions;
 pub const svg = @import("svg.zig");
 pub const SvgWriter = svg.SvgWriter;
 
@@ -619,4 +620,78 @@ test "scene hints fall back together after an edit" {
     const expected = try renderDiagramToSvg(a, edited);
     defer a.free(expected);
     try std.testing.expectEqualStrings(expected, actual);
+}
+
+test "standalone SVG exports accessible labels and a measured legend without changing the scene" {
+    const a = std.testing.allocator;
+    var scene = try buildScene(.{ .allocator = a, .source = "graph LR\n A --> B\n B -.-> C\n C ==> D" });
+    defer scene.deinit();
+    const plain = try scene.renderSvg(a);
+    defer a.free(plain);
+    const options: ExportOptions = .{
+        .title = "Inputs & outputs",
+        .caption = "First < second",
+        .description = "Use \"full\" mode.",
+        .legend = &.{
+            .{ .stroke = .solid, .label = "Normal" },
+            .{ .stroke = .dotted, .label = "Optional" },
+            .{ .stroke = .thick, .label = "</text><script>alert(1)</script>" },
+        },
+    };
+    const result = try scene.renderStandaloneSvg(a, options);
+    defer a.free(result);
+    try std.testing.expect(std.mem.indexOf(u8, result, "role=\"img\"><title>Inputs &amp; outputs</title><desc>First &lt; second\nUse &quot;full&quot; mode.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "dotted line means Optional.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "<script>") == null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "class=\"zig-diagram-heading\">Inputs &amp; outputs</text>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "class=\"zig-diagram-caption\">First &lt; second</text>") != null);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, result, "class=\"zig-diagram-legend-label\""));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, result, "class=\"zig-diagram-edge-line zig-diagram-edge-dotted\""));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, result, "class=\"zig-diagram-edge-line zig-diagram-edge-thick\""));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, result, "<svg "));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, result, "</svg>"));
+    try std.testing.expectEqual(std.mem.count(u8, result, "<g "), std.mem.count(u8, result, "</g>"));
+    const again = try scene.renderSvg(a);
+    defer a.free(again);
+    try std.testing.expectEqualStrings(plain, again);
+    try std.testing.expect(std.mem.indexOf(u8, plain, "<style>") == null);
+}
+
+test "standalone header fits a long title and rejects invalid text or conflicting legend rows" {
+    const a = std.testing.allocator;
+    var scene = try buildScene(.{ .allocator = a, .source = "sequenceDiagram\n A->>B: Test" });
+    defer scene.deinit();
+    const title = "Measurements, trends and observations during a long baseline run";
+    const result = try scene.renderStandaloneSvg(a, .{ .title = title });
+    defer a.free(result);
+    var fields = std.mem.splitSequence(u8, result, "viewBox=\"0 0 ");
+    _ = fields.next();
+    const bounds = fields.next() orelse return error.MissingViewBox;
+    const width = try std.fmt.parseFloat(f32, std.mem.sliceTo(bounds, ' '));
+    try std.testing.expect(width > Font.init(20).stringWidth(title) + 48);
+    try std.testing.expect(std.mem.indexOf(u8, result, "class=\"zig-diagram-legend\"") == null);
+    try std.testing.expectError(error.EmptyTitle, scene.renderStandaloneSvg(a, .{ .title = " " }));
+    try std.testing.expectError(error.InvalidText, scene.renderStandaloneSvg(a, .{ .title = "OK", .description = "\xff" }));
+    try std.testing.expectError(error.InvalidText, scene.renderStandaloneSvg(a, .{ .title = "OK", .caption = "invalid\nline" }));
+    try std.testing.expectError(error.InvalidText, scene.renderStandaloneSvg(a, .{ .title = "OK", .legend = &.{.{ .stroke = .solid, .label = "\x00" }} }));
+    try std.testing.expectError(error.InvalidLegend, scene.renderStandaloneSvg(a, .{ .title = "OK", .legend = &.{ .{ .stroke = .dotted, .label = "A" }, .{ .stroke = .dotted, .label = "B" } } }));
+}
+
+fn standaloneProbe(allocator: std.mem.Allocator, scene: *const Scene) !void {
+    const bytes = scene.renderStandaloneSvg(allocator, .{
+        .title = "Steps",
+        .caption = "Read the links",
+        .legend = &.{.{ .stroke = .thick, .label = "Priority" }},
+    }) catch |err| switch (err) {
+        error.WriteFailed => return error.OutOfMemory,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+}
+
+test "standalone export releases allocations on every failure" {
+    const a = std.testing.allocator;
+    var scene = try buildScene(.{ .allocator = a, .source = "graph LR\n A ==> B" });
+    defer scene.deinit();
+    try std.testing.checkAllAllocationFailures(a, standaloneProbe, .{&scene});
 }
