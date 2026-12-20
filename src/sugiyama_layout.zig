@@ -35,6 +35,46 @@ pub const FlowchartHints = struct {
     bends: []const Bend = &.{},
 };
 
+const group_padding = 18;
+const group_header = 24;
+
+/// Several groups can start or finish on the same rank. Reserve their
+/// borders once, leaving the usual layer gap clear for connectors and text.
+const GroupLayer = struct {
+    before: f32 = 0,
+    after: f32 = 0,
+    span: f32 = 0,
+    gap_center: f32 = 0,
+};
+
+// Keep the middle branch straight when sibling rectangles have similar
+// labels. Never stretch a row to accommodate an unusually wide sibling.
+fn balanceRow(diagram: *const parser.FlowchartDiagram, nodes: []graph_mod.Node, row: []const graph_mod.NodeId, padding: f32) void {
+    if (row.len < 2 or nodes[row[0]].is_dummy) return;
+    const group = diagram.nodes.items[row[0]].subgraph_id orelse return;
+    var widest: f32 = 0;
+    var narrowest = std.math.floatMax(f32);
+    for (row) |id| {
+        if (nodes[id].is_dummy) return;
+        const node = diagram.nodes.items[id];
+        if (node.subgraph_id != group or node.shape != .rectangle) return;
+        widest = @max(widest, nodes[id].width);
+        narrowest = @min(narrowest, nodes[id].width);
+    }
+    if (widest - narrowest > 2 * padding) return;
+    for (row) |id| nodes[id].width = widest;
+}
+
+fn nodeGap(diagram: *const parser.FlowchartDiagram, row: []const graph_mod.NodeId, index: usize, horizontal: bool, spacing: f32) f32 {
+    if (index == 0) return 0;
+    const nodes = diagram.nodes.items;
+    const prev = if (row[index - 1] < nodes.len) nodes[row[index - 1]].subgraph_id else null;
+    const next = if (row[index] < nodes.len) nodes[row[index]].subgraph_id else null;
+    if (prev == next) return spacing;
+    const borders: f32 = if (horizontal) 2 * group_padding + group_header else 2 * group_padding;
+    return @max(spacing, borders + 12);
+}
+
 pub const FlowchartLayout = struct {
     diagram: *const parser.FlowchartDiagram,
     options: LayoutOptions,
@@ -42,6 +82,7 @@ pub const FlowchartLayout = struct {
     graph: graph_mod.DirectedGraph,
     link_indices: []usize,
     layered: layering_mod.LayeredGraph,
+    group_layers: []GroupLayer = &.{},
     total_width: f32,
     total_height: f32,
 
@@ -140,8 +181,6 @@ pub const FlowchartLayout = struct {
             }
             const id = try g.addEdge(allocator, lnk.from, lnk.to, "");
             link_indices[id] = link_index;
-            const lane = parallelLane(diagram, link_index, font, options.parallel_spacing);
-            route_padding = @max(route_padding, @abs(lane.offset) + lane.label_width / 2.0);
         }
 
         // 3. Remove cycles to ensure DAG
@@ -155,12 +194,32 @@ pub const FlowchartLayout = struct {
         try crossing_mod.minimizeCrossings(allocator, &layered, options.crossing_iterations);
 
         // 6. Coordinate Assignment
+        const grouped = diagram.subgraphs.items.len != 0;
+        const group_layers = try allocator.alloc(GroupLayer, if (grouped) layered.num_layers else 0);
+        errdefer allocator.free(group_layers);
+        @memset(group_layers, .{});
+        for (diagram.subgraphs.items) |sg| {
+            var first = layered.num_layers;
+            var last: usize = 0;
+            for (diagram.nodes.items, 0..) |node, i| {
+                if (node.subgraph_id != sg.id) continue;
+                const rank = g.nodes.items[i].rank;
+                first = @min(first, rank);
+                last = @max(last, rank);
+            }
+            if (first == layered.num_layers) continue;
+            group_layers[first].before = if (diagram.direction == .top_to_bottom) group_padding + group_header else group_padding;
+            group_layers[last].after = if (diagram.direction == .bottom_to_top) group_padding + group_header else group_padding;
+        }
+
         var layer_spacing = options.layer_spacing;
         for (diagram.links.items) |link| {
             if (link.from == link.to) continue;
             const clearance: f32 = if (link.cardinality != null) 2 * er_layout.stem else 0;
             if (is_horizontal and link.text.len != 0) {
                 layer_spacing = @max(layer_spacing, font.stringWidth(link.text) + clearance + 16);
+            } else if (grouped and link.text.len != 0) {
+                layer_spacing = @max(layer_spacing, font.lineHeight() + 32);
             } else if (link.cardinality != null) layer_spacing = @max(layer_spacing, clearance + 30);
         }
 
@@ -168,28 +227,36 @@ pub const FlowchartLayout = struct {
         var max_cross_dim: f32 = 0;
         var cur_main: f32 = if (is_horizontal) options.margin_x else options.margin_y;
 
-        for (0..layered.num_layers) |l_idx| {
+        for (layered.layers, 0..) |rank, l_idx| {
             var layer_max_main: f32 = 0;
             var layer_cross_dim: f32 = 0;
 
-            for (layered.layers[l_idx].items) |n_id| {
+            if (grouped and !is_horizontal) balanceRow(diagram, g.nodes.items, rank.items, options.node_padding_x);
+            for (rank.items, 0..) |n_id, i| {
                 const n_node = &g.nodes.items[n_id];
+                layer_cross_dim += nodeGap(diagram, rank.items, i, is_horizontal, options.node_spacing);
                 if (!n_node.is_dummy) {
                     const m_dim = if (is_horizontal) n_node.width else n_node.height;
                     const c_dim = if (is_horizontal) n_node.height else n_node.width;
                     if (m_dim > layer_max_main) layer_max_main = m_dim;
-                    layer_cross_dim += c_dim + options.node_spacing;
+                    layer_cross_dim += c_dim;
                 } else {
-                    layer_cross_dim += 20.0 + options.node_spacing;
+                    layer_cross_dim += 20.0;
                 }
             }
 
             if (layer_max_main == 0) layer_max_main = 20.0;
             if (layer_cross_dim > max_cross_dim) max_cross_dim = layer_cross_dim;
+            if (grouped) {
+                const layer = &group_layers[l_idx];
+                layer.span = layer_cross_dim;
+                layer.gap_center = cur_main - layer_spacing / 2;
+                cur_main += layer.before;
+            }
 
             const center_main = cur_main + layer_max_main / 2.0;
 
-            for (layered.layers[l_idx].items) |n_id| {
+            for (rank.items) |n_id| {
                 if (is_horizontal) {
                     g.nodes.items[n_id].x = center_main;
                 } else {
@@ -198,16 +265,38 @@ pub const FlowchartLayout = struct {
             }
 
             cur_main += layer_max_main + layer_spacing;
+            if (grouped) cur_main += group_layers[l_idx].after;
         }
 
         const total_main = cur_main - layer_spacing + (if (is_horizontal) options.margin_x else options.margin_y);
 
-        // Step 6b: Assign cross-axis coordinates (X for TD, Y for LR)
-        for (0..layered.num_layers) |l_idx| {
-            var cur_cross: f32 = route_padding + (if (is_horizontal) options.margin_y else options.margin_x);
+        // Shorter centered layers already have room at both sides. Only add
+        // padding for the part of a label that could extend beyond that space.
+        for (g.edges.items) |e| {
+            if (e.orig_edge != null and e.orig_edge != e.id) continue;
+            const lane = parallelLane(diagram, link_indices[e.id], font, options.parallel_spacing);
+            var padding = @abs(lane.offset) + lane.label_width / 2;
+            if (grouped and e.orig_edge == null) {
+                const a = group_layers[g.nodes.items[e.source].rank].span;
+                const b = group_layers[g.nodes.items[e.target].rank].span;
+                padding -= (max_cross_dim - @max(a, b)) / 2;
+            }
+            route_padding = @max(route_padding, padding);
+        }
 
-            for (layered.layers[l_idx].items) |n_id| {
+        // Step 6b: Assign cross-axis coordinates (X for TD, Y for LR)
+        const cross_margin = route_padding + (if (is_horizontal) options.margin_y else options.margin_x);
+        const side: f32 = if (grouped) group_padding else 0;
+        const header: f32 = if (grouped and is_horizontal) group_header else 0;
+        const cross_start = cross_margin + side + header;
+        var max_cross: f32 = 0;
+        for (layered.layers, 0..) |rank, l_idx| {
+            var cur_cross = cross_start;
+            if (grouped) cur_cross += (max_cross_dim - group_layers[l_idx].span) / 2;
+
+            for (rank.items, 0..) |n_id, i| {
                 const n_node = &g.nodes.items[n_id];
+                cur_cross += nodeGap(diagram, rank.items, i, is_horizontal, options.node_spacing);
                 const c_dim = if (n_node.is_dummy) 20.0 else (if (is_horizontal) n_node.height else n_node.width);
                 const center_cross = cur_cross + c_dim / 2.0;
 
@@ -217,18 +306,12 @@ pub const FlowchartLayout = struct {
                     n_node.x = center_cross;
                 }
 
-                cur_cross += c_dim + options.node_spacing;
+                cur_cross += c_dim;
+                max_cross = @max(max_cross, if (n_node.is_dummy and !grouped) center_cross else cur_cross);
             }
         }
 
-        // Align layers relative to center
-        var max_cross: f32 = 0;
-        for (g.nodes.items) |n| {
-            const cross_end = if (is_horizontal) n.y + n.height / 2.0 else n.x + n.width / 2.0;
-            if (cross_end > max_cross) max_cross = cross_end;
-        }
-
-        const total_cross = max_cross + route_padding + (if (is_horizontal) options.margin_y else options.margin_x);
+        const total_cross = max_cross + cross_margin + side;
 
         const total_w = if (is_horizontal) total_main else total_cross;
         const total_h = if (is_horizontal) total_cross else total_main;
@@ -243,6 +326,9 @@ pub const FlowchartLayout = struct {
                 n.x = total_w - n.x;
             }
         }
+        if (diagram.direction == .bottom_to_top or diagram.direction == .right_to_left) {
+            for (group_layers) |*layer| layer.gap_center = total_main - layer.gap_center;
+        }
 
         return .{
             .diagram = diagram,
@@ -251,15 +337,25 @@ pub const FlowchartLayout = struct {
             .graph = g,
             .link_indices = link_indices,
             .layered = layered,
+            .group_layers = group_layers,
             .total_width = @max(160.0, total_w),
             .total_height = @max(120.0, total_h),
         };
     }
 
     pub fn deinit(self: *FlowchartLayout, allocator: std.mem.Allocator) void {
+        allocator.free(self.group_layers);
         self.layered.deinit(allocator);
         self.graph.deinit(allocator);
         allocator.free(self.link_indices);
+    }
+
+    fn flowPort(self: *const FlowchartLayout, edge: graph_mod.Edge, source: bool, horizontal: bool) f32 {
+        const node = self.graph.nodes.items[if (source) edge.source else edge.target];
+        if (node.is_dummy or self.diagram.nodes.items[node.id].shape != .rectangle) return 0;
+        const order = self.graph.portOrder(edge, source, horizontal);
+        const face = if (horizontal) node.height else node.width;
+        return order.offset(face / @as(f32, @floatFromInt(order.count + 1)));
     }
 
     /// Apply all positions together or return false with the layout unchanged.
@@ -372,15 +468,13 @@ pub const FlowchartLayout = struct {
                 }
 
                 if (has_nodes) {
-                    const pad: f32 = 18.0;
-                    const header_h: f32 = 24.0;
-                    const box_x = min_x - pad;
-                    const box_y = min_y - pad - header_h;
-                    const box_w = (max_x - min_x) + pad * 2.0;
-                    const box_h = (max_y - min_y) + pad * 2.0 + header_h;
+                    const box_x = min_x - group_padding;
+                    const box_y = min_y - group_padding - group_header;
+                    const box_w = (max_x - min_x) + group_padding * 2;
+                    const box_h = (max_y - min_y) + group_padding * 2 + group_header;
 
                     try svg.rect(box_x, box_y, box_w, box_h, 6.0, 6.0, "zig-diagram-subgraph-box");
-                    try svg.textSingleLine(box_x + 12.0, box_y + 16.0, .start, "zig-diagram-subgraph-label", sg.title);
+                    try svg.textSingleLine(box_x + 12.0, box_y + 22.0, .start, "zig-diagram-subgraph-label", sg.title);
                 }
             }
             try svg.endGroup();
@@ -453,6 +547,14 @@ pub const FlowchartLayout = struct {
                     x2 = end.x;
                     y2 = end.y;
                 }
+            } else if (self.group_layers.len != 0) {
+                if (is_horizontal) {
+                    y1 += self.flowPort(e, true, true);
+                    y2 += self.flowPort(e, false, true);
+                } else {
+                    x1 += self.flowPort(e, true, false);
+                    x2 += self.flowPort(e, false, false);
+                }
             }
             if (reversed) {
                 std.mem.swap(f32, &x1, &x2);
@@ -460,6 +562,8 @@ pub const FlowchartLayout = struct {
             }
 
             const lane = parallelLane(self.diagram, link_index, self.font, self.options.parallel_spacing);
+            const label = link.text.len > 0 and final_segment;
+            const gap = if (self.group_layers.len != 0) self.group_layers[v.rank].gap_center else null;
             // Parallel logical links receive separate curves and label lanes.
             var path_d: []u8 = undefined;
             if (is_horizontal) {
@@ -468,6 +572,15 @@ pub const FlowchartLayout = struct {
                     allocator,
                     "M {d:.1} {d:.1} C {d:.1} {d:.1}, {d:.1} {d:.1}, {d:.1} {d:.1}",
                     .{ x1, y1, mid_x, y1 + lane.offset, mid_x, y2 + lane.offset, x2, y2 },
+                );
+            } else if (label and gap != null and lane.offset == 0 and @abs(x1 - x2) < 0.05) {
+                // Interrupt the vertical stroke behind the label. Both pieces
+                // belong to one path, so only the destination gets an arrow.
+                const half_gap = (self.font.lineHeight() / 2 + 5) * (if (y2 > y1) @as(f32, 1) else -1);
+                path_d = try std.fmt.allocPrint(
+                    allocator,
+                    "M {d:.1} {d:.1} V {d:.1} M {d:.1} {d:.1} V {d:.1}",
+                    .{ x1, y1, gap.? - half_gap, x2, gap.? + half_gap, y2 },
                 );
             } else {
                 const mid_y = (y1 + y2) / 2.0;
@@ -487,9 +600,12 @@ pub const FlowchartLayout = struct {
             }
 
             // Edge label
-            if (link.text.len > 0 and final_segment) {
-                const lbl_x = (x1 + x2) / 2.0 + (if (is_horizontal) @as(f32, 0) else lane.offset * 0.75);
-                const lbl_y = (y1 + y2) / 2.0 - 4.0 + (if (is_horizontal) lane.offset * 0.75 else @as(f32, 0));
+            if (label) {
+                var lbl_x = (x1 + x2) / 2.0 + (if (is_horizontal) @as(f32, 0) else lane.offset * 0.75);
+                var lbl_y = (y1 + y2) / 2.0 - 4.0 + (if (is_horizontal) lane.offset * 0.75 else @as(f32, 0));
+                if (gap) |center| {
+                    if (is_horizontal) lbl_x = center else lbl_y = center + self.font.baselineOffset() - self.font.lineHeight() / 2;
+                }
                 try svg.textSingleLine(lbl_x, lbl_y, .middle, "zig-diagram-edge-label", link.text);
             }
         }

@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.14.0";
+pub const version = "0.14.1";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -225,6 +225,59 @@ test "owned drawing scenes replay exact flowchart and sequence SVG" {
     }
 }
 
+test "grouped flowcharts center branches and keep link text between visible frames" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "TD", "BT", "LR", "RL" }) |direction| {
+        const source = try std.mem.concat(a, u8, &.{
+            "flowchart ", direction, "\n",
+            \\subgraph apps [Applications]
+            \\  A[Web] --> Q[Queue]
+            \\  B[Desktop] --> Q
+            \\  C[Mobile] --> Q
+            \\end
+            \\Q -->|Secure channel| D
+            \\subgraph workers [Workers]
+            \\  D["Distributor<br/>Region one"] --> E[East]
+            \\  D --> W[West]
+            \\end
+        });
+        defer a.free(source);
+        var scene = try buildScene(.{ .allocator = a, .source = source });
+        defer scene.deinit();
+
+        var frames: [2]drawing.Rect = undefined;
+        var count: usize = 0;
+        var label: ?drawing.Text = null;
+        for (scene.elements.items) |elem| {
+            if (elem.key.entity.kind == .flow_subgraph and elem.shape == .rect) {
+                const frame = elem.shape.rect;
+                try std.testing.expect(frame.x >= 0 and frame.y >= 0);
+                try std.testing.expect(frame.x + frame.width <= scene.width and frame.y + frame.height <= scene.height);
+                frames[count] = frame;
+                count += 1;
+            }
+            if (elem.key.entity.kind == .flow_edge and elem.shape == .text) label = elem.shape.text;
+        }
+        try std.testing.expectEqual(@as(usize, 2), count);
+        try std.testing.expect(label != null);
+        const t = label.?;
+        try std.testing.expectEqualStrings("Secure channel", t.content);
+        const forward = direction[0] == 'T' or direction[0] == 'L';
+        const first = frames[@intFromBool(!forward)];
+        const last = frames[@intFromBool(forward)];
+        const font = Font.init(14);
+        if (direction[1] == 'R' or direction[1] == 'L') {
+            const half = font.stringWidth(t.content) / 2;
+            try std.testing.expect(t.x - half > first.x + first.width and t.x + half < last.x);
+        } else {
+            const top = t.y - font.baselineOffset();
+            try std.testing.expect(top > first.y + first.height and top + font.lineHeight() < last.y);
+            for (frames) |frame| try std.testing.expectApproxEqAbs(scene.width / 2, frame.x + frame.width / 2, 0.01);
+            try std.testing.expectApproxEqAbs(scene.width / 2, t.x, 0.01);
+        }
+    }
+}
+
 test "class scenes measure compartments and point inheritance at the named parent" {
     const source =
         \\classDiagram
@@ -355,7 +408,11 @@ test "scene admission rejects empty unsupported and bounded inputs" {
 }
 
 fn sceneAllocationProbe(allocator: std.mem.Allocator) !void {
-    for ([_][]const u8{ "graph TD\n A[A longer label with several words to wrap without losing any content] --> B{Two}\n B --> C\n A --> C\n D --> B\n A --> A\n A -->|second| B", "sequenceDiagram\n A->>+B: Hello\n Note over B: Work\n B-->>-A: Bye\n activate A" }) |source| {
+    for ([_][]const u8{
+        "flowchart TD\n subgraph apps\n A --> B\n end\n B -->|send| C",
+        "graph TD\n A[A longer label with several words to wrap without losing any content] --> B{Two}\n B --> C\n A --> C\n D --> B\n A --> A\n A -->|second| B",
+        "sequenceDiagram\n A->>+B: Hello\n Note over B: Work\n B-->>-A: Bye\n activate A",
+    }) |source| {
         var scene = try buildScene(.{ .allocator = allocator, .source = source });
         defer scene.deinit();
         const output = scene.renderSvg(allocator) catch |err| switch (err) {

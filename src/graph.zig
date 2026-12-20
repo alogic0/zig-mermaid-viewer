@@ -94,6 +94,32 @@ pub const DirectedGraph = struct {
         return id;
     }
 
+    pub const PortOrder = struct {
+        index: usize,
+        count: usize,
+
+        pub fn offset(self: PortOrder, spacing: f32) f32 {
+            return (@as(f32, @floatFromInt(self.index)) - @as(f32, @floatFromInt(self.count - 1)) / 2) * spacing;
+        }
+    };
+
+    /// Order attachments along one side by the position of the opposite endpoint.
+    pub fn portOrder(g: DirectedGraph, edge: Edge, source: bool, horizontal: bool) PortOrder {
+        const node = if (source) edge.source else edge.target;
+        const neighbor = g.nodes.items[if (source) edge.target else edge.source];
+        const position = if (horizontal) neighbor.y else neighbor.x;
+        var count: usize = 0;
+        var order: usize = 0;
+        for (g.edges.items) |other| {
+            if ((if (source) other.source else other.target) != node) continue;
+            count += 1;
+            const other_node = g.nodes.items[if (source) other.target else other.source];
+            const other_pos = if (horizontal) other_node.y else other_node.x;
+            if (other_pos < position or (other_pos == position and other.id < edge.id)) order += 1;
+        }
+        return .{ .index = order, .count = count };
+    }
+
     /// Eades, Lin, Smyth (1993) greedy feedback arc set.
     /// Reverses back-edges to guarantee a Directed Acyclic Graph (DAG).
     pub fn breakCycles(self: *DirectedGraph, allocator: std.mem.Allocator) !void {
