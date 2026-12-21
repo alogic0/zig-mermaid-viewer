@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.14.2";
+pub const version = "0.14.3";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -323,6 +323,55 @@ test "uneven subgraphs reserve their full titles and stay apart through the merg
     }
 }
 
+test "vertical fork labels fit separate destination columns with visible arrow stems" {
+    const a = std.testing.allocator;
+    const font = Font.init(14);
+    for ([_][]const u8{
+        "graph TD\n subgraph Review\n A[Draft] --> B{Ready?}\n end\n",
+        "graph BT\n B{Ready?}\n",
+    }) |prefix| {
+        const source = try std.mem.concat(a, u8, &.{
+            prefix,
+            \\B -->|Approved for publication| C[Publish]
+            \\B -->|Needs another review| D[Revise]
+        });
+        defer a.free(source);
+        var scene = try buildScene(.{ .allocator = a, .source = source });
+        defer scene.deinit();
+        var labels: [2]drawing.Text = undefined;
+        var count: usize = 0;
+        var destinations: usize = 0;
+        var stems: usize = 0;
+        for (scene.elements.items) |elem| {
+            if (elem.key.entity.kind == .flow_edge and elem.shape == .path) {
+                const path = elem.shape.path;
+                if (std.mem.count(u8, path.d, "M ") == 2) {
+                    try std.testing.expectEqualStrings("arrow", path.marker_end.?);
+                    stems += 1;
+                }
+            }
+            if (elem.shape != .text) continue;
+            const t = elem.shape.text;
+            if (elem.key.entity.kind == .flow_edge) {
+                const half = font.stringWidth(t.content) / 2;
+                try std.testing.expect(t.x >= half and t.x + half <= scene.width);
+                if (count > 0) {
+                    const prev = labels[count - 1];
+                    try std.testing.expect(prev.x + font.stringWidth(prev.content) / 2 < t.x - half);
+                }
+                labels[count] = t;
+                count += 1;
+            } else if (std.mem.eql(u8, t.content, "Publish") or std.mem.eql(u8, t.content, "Revise")) {
+                try std.testing.expectApproxEqAbs(labels[destinations].x, t.x, 0.01);
+                destinations += 1;
+            }
+        }
+        try std.testing.expectEqual(2, count);
+        try std.testing.expectEqual(2, destinations);
+        try std.testing.expectEqual(2, stems);
+    }
+}
+
 test "class scenes measure compartments and point inheritance at the named parent" {
     const source =
         \\classDiagram
@@ -454,6 +503,7 @@ test "scene admission rejects empty unsupported and bounded inputs" {
 
 fn sceneAllocationProbe(allocator: std.mem.Allocator) !void {
     for ([_][]const u8{
+        "flowchart TD\n A{Check} -->|yes| B\n A -->|no| C",
         "flowchart TD\n subgraph apps\n A --> B\n end\n B -->|send| C",
         "graph TD\n A[A longer label with several words to wrap without losing any content] --> B{Two}\n B --> C\n A --> C\n D --> B\n A --> A\n A -->|second| B",
         "sequenceDiagram\n A->>+B: Hello\n Note over B: Work\n B-->>-A: Bye\n activate A",
