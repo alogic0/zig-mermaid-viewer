@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.2] - 2026-12-21
+
+### Fixed
+
+- Flowchart frames now fit their headings. Adjacent groups keep separate
+  columns or rows even when one branch reaches the merge sooner.
+
 ## [0.14.1] - 2026-12-19
 
 ### Fixed

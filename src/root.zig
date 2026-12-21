@@ -3,7 +3,7 @@
 //! A native, local-first diagram rendering engine in pure Zig.
 const std = @import("std");
 
-pub const version = "0.14.1";
+pub const version = "0.14.2";
 
 pub const font_metrics = @import("font_metrics.zig");
 pub const Font = font_metrics.Font;
@@ -274,6 +274,51 @@ test "grouped flowcharts center branches and keep link text between visible fram
             try std.testing.expect(top > first.y + first.height and top + font.lineHeight() < last.y);
             for (frames) |frame| try std.testing.expectApproxEqAbs(scene.width / 2, frame.x + frame.width / 2, 0.01);
             try std.testing.expectApproxEqAbs(scene.width / 2, t.x, 0.01);
+        }
+    }
+}
+
+test "uneven subgraphs reserve their full titles and stay apart through the merge" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "TD", "BT", "LR", "RL" }) |direction| {
+        const source = try std.mem.concat(a, u8, &.{
+            "flowchart ", direction, "\n",
+            \\subgraph images["Images"]
+            \\  A[Camera] --> B[Compress image]
+            \\  B --> C[Image record]
+            \\end
+            \\subgraph notes["Regional access control and document review"]
+            \\  D[Verify]
+            \\end
+            \\C --> F[Store]
+            \\D --> F
+        });
+        defer a.free(source);
+        var scene = try buildScene(.{ .allocator = a, .source = source });
+        defer scene.deinit();
+        var frames: [2]drawing.Rect = undefined;
+        var count: usize = 0;
+        for (scene.elements.items) |elem| {
+            if (elem.key.entity.kind != .flow_subgraph) continue;
+            switch (elem.shape) {
+                .rect => |frame| {
+                    try std.testing.expect(frame.x >= 0 and frame.y >= 0);
+                    try std.testing.expect(frame.x + frame.width <= scene.width and frame.y + frame.height <= scene.height);
+                    frames[count] = frame;
+                },
+                .text => |title| {
+                    const frame = frames[count];
+                    try std.testing.expect(title.x >= frame.x and title.x + Font.init(14).stringWidth(title.content) < frame.x + frame.width);
+                    count += 1;
+                },
+                else => unreachable,
+            }
+        }
+        try std.testing.expectEqual(2, count);
+        if (direction[0] == 'T' or direction[0] == 'B') {
+            try std.testing.expect(frames[0].x + frames[0].width < frames[1].x);
+        } else {
+            try std.testing.expect(frames[0].y + frames[0].height < frames[1].y);
         }
     }
 }
