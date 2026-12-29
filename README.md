@@ -296,8 +296,10 @@ With no argument, the wrapper looks for that filename in the repository root
 and then through Fontconfig. The generator records the font’s SHA-256 digest.
 Changing the filename or directory produces identical output for the same font.
 
-`./build.sh version` prints the package version. `./build.sh version set X.Y.Z`
-updates the three files listed in `versions.zon`. `./build.sh test-package-version`
+`zig build version` checks all three entries in `versions.zon` and prints the
+package version. `zig build version -- set X.Y.Z` updates them together. CI
+runs the check on each push and pull request. The equivalent wrapper commands
+are `./build.sh version` and `./build.sh version set X.Y.Z`. `./build.sh test-package-version`
 checks that their versions agree and runs the helper’s unit tests. The first
 standalone build fetches the helper from GitHub. To prepare the checkout for
 offline use, run `./build.sh --fetch=all` while online. Applications importing

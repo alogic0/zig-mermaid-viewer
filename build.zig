@@ -81,7 +81,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_tests.step);
 
     // Fetch the release tool only when building this repository directly.
-    if (b.pkg_hash.len != 0) return;
+    if (!b.isRoot()) return;
     const package_version = b.dependency("package_version", .{
         .target = b.graph.host,
         .optimize = optimize,
@@ -90,6 +90,7 @@ pub fn build(b: *std.Build) void {
     const run_version = b.addRunArtifact(updater);
     run_version.setCwd(b.path("."));
     run_version.addPassthruArgs();
+    run_version.has_side_effects = true;
     b.step("version", "Read or set the package version").dependOn(&run_version.step);
 
     const check_version = b.addRunArtifact(updater);
