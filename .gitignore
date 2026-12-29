@@ -1,6 +1,8 @@
 /.zig-cache/
 /zig-out/
 /zig-pkg/
+/tools/version/.zig-cache/
+/tools/version/zig-pkg/
 .env
 .env.*
 !.env.example

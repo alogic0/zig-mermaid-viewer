@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.4] - 2026-12-29
+
+### Fixed
+
+- Offline renderer builds and downstream packages skip the release tool
+  entirely. This avoids a Zig 0.17.1 crash when the tool was cached globally
+  but absent from the directory supplied to `--system`.
+
 ## [0.14.3] - 2026-12-21
 
 ### Fixed

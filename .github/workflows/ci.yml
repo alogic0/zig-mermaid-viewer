@@ -14,4 +14,6 @@ jobs:
         with:
           version: 0.17.1
       - name: Verify package version
-        run: ./build.sh version
+        run: |
+          ./build.sh version
+          ./build.sh test-package-version

@@ -300,7 +300,7 @@ Changing the filename or directory produces identical output for the same font.
 package version. `zig build version -- set X.Y.Z` updates them together. CI
 runs the check on each push and pull request. The equivalent wrapper commands
 are `./build.sh version` and `./build.sh version set X.Y.Z`. `./build.sh test-package-version`
-checks that their versions agree and runs the helper’s unit tests. The first
-standalone build fetches the helper from GitHub. To prepare the checkout for
-offline use, run `./build.sh --fetch=all` while online. Applications importing
-the renderer need only the library sources and Zig.
+checks that their versions agree and runs the helper’s unit tests. These release checks run in
+the separate build under `tools/version`. Run `./build.sh version` once while
+online to fetch the pinned helper for later offline release checks. Regular
+builds, renderer tests and applications importing the library skip the tool.

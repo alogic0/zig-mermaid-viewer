@@ -1,15 +1,9 @@
 .{
     .name = .zig_mermaid,
-    .version = "0.14.3",
+    .version = "0.14.4",
     .fingerprint = 0xa10f6223a2a602b0,
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{
-        .package_version = .{
-            .url = "git+https://github.com/alogic0/zig-package-version.git#c9fac4a533e1ff731c26c03bab97ff80d795b2d5",
-            .hash = "package_version-0.1.0-18r-wdPkAADvN5KiJwmfxcgQ7n6zNqtpfx657qC-GlEX",
-            .lazy = true,
-        },
-    },
+    .dependencies = .{},
     .paths = .{
         ".gitattributes",
         ".gitignore",
@@ -22,7 +16,10 @@
         "build.zig",
         "build.zig.zon",
         "src",
-        "tools",
+        "tools/font-reader.LICENSE",
+        "tools/gen_diagram_font_metrics.zig",
+        "tools/version/build.zig",
+        "tools/version/build.zig.zon",
         "versions.zon",
     },
 }
